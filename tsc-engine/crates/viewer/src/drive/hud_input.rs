@@ -21,7 +21,7 @@ fn lever_control(controls: &ControlSet, lever: HudLever, combined: bool) -> Opti
         HudLever::Power if combined => &["VirtualThrottleAndBrake", "ThrottleAndBrake"],
         HudLever::Power => &["VirtualThrottle", "Regulator", "CombinedThrottleBrake"],
         HudLever::Reverser => &["UserVirtualReverser", "Reverser"],
-        HudLever::Brake if combined => &["VirtualBrake"],
+        HudLever::Brake if combined => &["VirtualBrake", "M8Brake"],
         HudLever::Brake => &["VirtualBrake", "M8Brake", "TrainBrakeControl"],
         HudLever::Numbered(_) => &[],
     };

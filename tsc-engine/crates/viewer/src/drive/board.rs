@@ -8,10 +8,10 @@ use crate::hud::control::{self, Dial};
 use crate::hud::{EngineKind, OwnLayouts};
 
 /// The state of the train brake in hand: the first of the brake's levers the vehicle has with a
-/// notch the brake knows (`VirtualBrake`, then the combined lever), else the valve's
+/// notch the brake knows (`VirtualBrake`, `M8Brake`, then the combined lever), else the valve's
 /// control `valve`, read as it always was.
 pub(super) fn brake_in_hand_state(controls: &ControlSet, valve: &str) -> Option<usize> {
-    let levers = ["VirtualBrake", "ThrottleAndBrake"];
+    let levers = ["VirtualBrake", "M8Brake", "ThrottleAndBrake"];
     let known = levers.into_iter().find_map(|name| {
         let lever = controls.setting(name)?;
         controls::known_brake_state(lever, controls.value(name)?)
