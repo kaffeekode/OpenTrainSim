@@ -713,6 +713,50 @@ fn a_brake_is_worked_by_the_control_its_blueprint_names() {
 }
 
 #[test]
+fn the_brake_in_hand_is_named_by_the_cab_lever_not_the_valve() {
+    let setting = |name: &str, notches: &[(&str, f32)]| {
+        let mut setting = controls::Setting::new(name, -1.0, 1.0, 0.0);
+        setting.identifiers = notches.iter().map(|&(n, at)| (n.to_owned(), at)).collect();
+        setting
+    };
+    let cab = [
+        ("Release", -1.0),
+        ("Release", -0.1),
+        ("Hold", 0.0),
+        ("Hold", 0.1),
+        ("Apply", 0.9),
+        ("Emergency", 1.1),
+    ];
+    let valve = [
+        ("Release", 0.0),
+        ("GraduatedSelfLap", 0.0001),
+        ("FullService", 0.9),
+        ("Emergency", 1.0),
+    ];
+    let state = |lever: f32, valve_at: f32| {
+        let mut set = ControlSet::new(vec![
+            setting("VirtualBrake", &cab),
+            setting("TrainBrakeControl", &valve),
+        ]);
+        set.set_value("VirtualBrake", lever);
+        set.set_value("TrainBrakeControl", valve_at);
+        super::board::brake_in_hand_state(&set, "TrainBrakeControl")
+    };
+    // The driver on Hold, while the valve is already moving on its own notches.
+    assert_eq!(state(0.0, 0.5), Some(3));
+    assert_eq!(state(0.95, 0.9), Some(17));
+    assert_eq!(state(-0.5, 0.0), Some(11));
+
+    // Without a cab lever the valve's control answers, as before.
+    let mut set = ControlSet::new(vec![setting("TrainBrakeControl", &valve)]);
+    set.set_value("TrainBrakeControl", 0.5);
+    assert_eq!(
+        super::board::brake_in_hand_state(&set, "TrainBrakeControl"),
+        Some(16)
+    );
+}
+
+#[test]
 fn the_emergency_brake_moves_the_control_of_the_train_brake() {
     let setting = |name: &str, notches: &[(&str, f32)]| {
         let mut setting = controls::Setting::new(name, 0.0, 1.0, 0.0);

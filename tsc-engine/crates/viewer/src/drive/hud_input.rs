@@ -14,13 +14,14 @@ fn first_of(controls: &ControlSet, names: &[&'static str]) -> Option<&'static st
     names.iter().copied().find(|name| controls.exists(name))
 }
 
-/// The control a lever of the HUD shows and moves. With `combined`, one lever does power and brake.
+/// The control a lever of the HUD shows and moves. With `combined`, one lever does power and brake;
+/// a vehicle may still have a lever of its own for the brake beside it.
 fn lever_control(controls: &ControlSet, lever: HudLever, combined: bool) -> Option<&'static str> {
     let names: &[_] = match lever {
         HudLever::Power if combined => &["VirtualThrottleAndBrake", "ThrottleAndBrake"],
         HudLever::Power => &["VirtualThrottle", "Regulator", "CombinedThrottleBrake"],
         HudLever::Reverser => &["UserVirtualReverser", "Reverser"],
-        HudLever::Brake if combined => &[],
+        HudLever::Brake if combined => &["VirtualBrake"],
         HudLever::Brake => &["VirtualBrake", "M8Brake", "TrainBrakeControl"],
         HudLever::Numbered(_) => &[],
     };
@@ -45,6 +46,10 @@ impl Drive {
                 id
             };
             return self.desk.board.name(id).map(str::to_owned);
+        }
+        // Where one lever is all there is to the brake (the board joins them), none is beside it.
+        if lever == HudLever::Brake && self.desk.board.brake_is_joined() {
+            return None;
         }
         let combined = self.desk.power == Some("ThrottleAndBrake");
         lever_control(&self.controls(), lever, combined).map(str::to_owned)
@@ -164,6 +169,13 @@ mod tests {
         let of = |lever| lever_control(&controls, lever, true);
         assert_eq!(of(HudLever::Power), Some("ThrottleAndBrake"));
         assert_eq!(of(HudLever::Brake), None);
+    }
+
+    #[test]
+    fn a_brake_lever_of_its_own_stands_beside_a_combined_one() {
+        let controls = controls(&["ThrottleAndBrake", "VirtualBrake", "TrainBrakeControl"]);
+        let of = |lever| lever_control(&controls, lever, true);
+        assert_eq!(of(HudLever::Brake), Some("VirtualBrake"));
     }
 
     #[test]

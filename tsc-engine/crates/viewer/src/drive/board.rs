@@ -7,6 +7,21 @@ use super::*;
 use crate::hud::control::{self, Dial};
 use crate::hud::{EngineKind, OwnLayouts};
 
+/// The state of the train brake in hand: the first of the brake's levers the vehicle has with a
+/// notch the brake knows (`VirtualBrake`, then the combined lever), else the valve's
+/// control `valve`, read as it always was.
+pub(super) fn brake_in_hand_state(controls: &ControlSet, valve: &str) -> Option<usize> {
+    let levers = ["VirtualBrake", "ThrottleAndBrake"];
+    let known = levers.into_iter().find_map(|name| {
+        let lever = controls.setting(name)?;
+        controls::known_brake_state(lever, controls.value(name)?)
+    });
+    known.or_else(|| {
+        let lever = controls.setting(valve)?;
+        Some(controls::read_brake_lever(lever, controls.value(valve)?).state)
+    })
+}
+
 /// The HUD's side of the driven vehicle.
 pub(super) struct Board {
     /// The control each number stands for.
@@ -73,6 +88,11 @@ impl Board {
     pub fn name(&self, id: u32) -> Option<&str> {
         let found = self.names.iter().find(|(own, _)| *own == id);
         found.map(|(_, name)| name.as_str())
+    }
+
+    /// Whether the train brake is worked by the lever for power and brake alone.
+    pub fn brake_is_joined(&self) -> bool {
+        self.joined[0]
     }
 
     /// Whether `id` is a brake with a lever of its own.
@@ -187,18 +207,12 @@ impl Drive {
         board.names.iter().filter_map(dial).collect()
     }
 
-    /// The state the train brake's lever has it in, if the vehicle has one.
+    /// The state the train brake's lever has it in, if the vehicle has one (spec: `hud.md`, rules
+    /// 10 and 25).
     pub(super) fn brake_state(&self) -> Option<usize> {
-        self.fleet
-            .get(self.driver)?
-            .opened
-            .car
-            .brake_gear
-            .as_ref()?;
-        let controls = self.controls();
-        let lever = controls.setting("TrainBrakeControl")?;
-        let value = controls.value("TrainBrakeControl")?;
-        Some(controls::read_brake_lever(lever, value).state)
+        let car = &self.fleet.get(self.driver)?.opened.car;
+        car.brake_gear.as_ref()?;
+        brake_in_hand_state(&self.controls(), car.train_brake_control())
     }
 
     /// What kind of engine the driven vehicle has, for which layout its HUD has.

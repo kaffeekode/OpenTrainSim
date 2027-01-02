@@ -8,6 +8,8 @@ mod brake_lever;
 mod set;
 mod setting;
 
-pub use brake_lever::{BRAKE_STATES, BrakeLever, EMERGENCY, brake_state, read_brake_lever};
+pub use brake_lever::{
+    BRAKE_STATES, BrakeLever, EMERGENCY, brake_state, known_brake_state, read_brake_lever,
+};
 pub use set::{ControlSet, MAX_STEP};
 pub use setting::{Difficulty, Lever, Link, Notch, Notches, Setting};

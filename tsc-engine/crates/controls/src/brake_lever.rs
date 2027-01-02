@@ -76,9 +76,71 @@ pub fn read_brake_lever(setting: &Setting, value: f32) -> BrakeLever {
     }
 }
 
+/// The state of the brake control at `value`, if the notch it is in is one the brake knows. `None`
+/// for a notch it does not, so that no state is made up for it (`read_brake_lever` calls that
+/// `Direct`).
+pub fn known_brake_state(setting: &Setting, value: f32) -> Option<usize> {
+    let (identifier, _) = setting.current_notch(value)?;
+    brake_state(identifier)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A driver's lever as a cab has it: notches with a repeated `Release` and `Hold` on either side
+    /// of zero, and `Emergency` above the top of the range (made-up values).
+    fn cab_lever() -> Setting {
+        let mut setting = Setting::new("CabLever", -1.0, 1.0, 0.0);
+        setting.identifiers = vec![
+            ("Release".to_owned(), -1.0),
+            ("Release".to_owned(), -0.1),
+            ("Hold".to_owned(), 0.0),
+            ("Hold".to_owned(), 0.1),
+            ("Apply".to_owned(), 0.9),
+            ("Emergency".to_owned(), 1.1),
+        ];
+        setting
+    }
+
+    #[test]
+    fn a_cab_lever_reads_the_notch_the_driver_sees() {
+        let lever = cab_lever();
+        assert_eq!(known_brake_state(&lever, -0.5), Some(11));
+        assert_eq!(known_brake_state(&lever, 0.0), Some(3));
+        assert_eq!(known_brake_state(&lever, 0.5), Some(3));
+        assert_eq!(known_brake_state(&lever, 0.95), Some(17));
+    }
+
+    #[test]
+    fn a_valve_named_by_another_lever_reads_its_own_notches() {
+        // The valve's control, set to the same position as the cab lever at Hold: it names
+        // other notches, so it does not say Hold.
+        let mut valve = Setting::new("TrainBrakeControl", 0.0, 1.0, 0.0);
+        valve.identifiers = vec![
+            ("Release".to_owned(), 0.0),
+            ("GraduatedSelfLap".to_owned(), 0.0001),
+            ("FullService".to_owned(), 0.9),
+            ("Emergency".to_owned(), 1.0),
+        ];
+        assert_eq!(known_brake_state(&valve, 0.5), Some(16));
+        assert_ne!(
+            known_brake_state(&valve, 0.5),
+            known_brake_state(&cab_lever(), 0.5)
+        );
+    }
+
+    #[test]
+    fn an_unknown_notch_is_no_state() {
+        let mut lever = Setting::new("CabLever", 0.0, 1.0, 0.0);
+        lever.identifiers = vec![("Dummy1".to_owned(), 0.0), ("Dummy2".to_owned(), 0.5)];
+        assert_eq!(known_brake_state(&lever, 0.2), None);
+        assert_eq!(read_brake_lever(&lever, 0.2).state, 0);
+        assert_eq!(
+            known_brake_state(&Setting::new("Bare", 0.0, 1.0, 0.0), 0.2),
+            None
+        );
+    }
 
     /// The Class 166's `TrainBrakeControl`: `Release` 0, `Direct` 0.1, `Emergency` 1.
     fn class_166() -> Setting {
