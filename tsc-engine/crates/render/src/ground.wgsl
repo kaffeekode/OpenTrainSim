@@ -79,8 +79,7 @@ struct GroundOut {
     @location(2) position: vec3f,
 }
 
-@vertex
-fn vertex_ground(in: GroundIn) -> GroundOut {
+fn place_ground(in: GroundIn) -> GroundOut {
     var out: GroundOut;
     let at = vec2f(in.at) / CELL_PARTS;
     let position = in.origin + vec3f(at.x * SPACING, in.height, at.y * SPACING);
@@ -90,6 +89,22 @@ fn vertex_ground(in: GroundIn) -> GroundOut {
     let up = sqrt(max(1.0 - dot(in.normal, in.normal), 0.0));
     out.normal = vec3f(in.normal.x, up, in.normal.y);
     return out;
+}
+
+@vertex
+fn vertex_ground(in: GroundIn) -> GroundOut {
+    return place_ground(in);
+}
+
+// How far the game sinks the ground along its normal where it throws shadows, in metres, so that it
+// throws none on itself.
+const SUNK = 2.0;
+
+// For the sun's shadow maps.
+@vertex
+fn cast_ground(in: GroundIn) -> @builtin(position) vec4f {
+    let out = place_ground(in);
+    return frame.view_projection * vec4f(out.position - SUNK * out.normal, 1.0);
 }
 
 // How much of a level there is at a place, relative to the camera, in metres east and north.

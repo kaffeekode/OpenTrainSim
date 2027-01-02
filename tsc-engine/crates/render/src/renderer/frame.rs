@@ -62,7 +62,7 @@ impl<'a> Turns<'a> {
             Stage::Solid => Some(&mut self.lit),
             Stage::Decal => Some(&mut self.decals),
             Stage::Wire => Some(&mut self.wires),
-            Stage::Sorted | Stage::Glass => None,
+            Stage::Sorted | Stage::Glass | Stage::ShadowOnly => None,
         }
     }
 
@@ -307,7 +307,8 @@ pub(super) fn plan<'a>(
     for (model, of) in near.iter() {
         let copies = &copies[of.clone()];
         let fading = copies.iter().any(is_faded);
-        for draw in &model.draws {
+        let seen = |draw: &&GpuDraw| draw.stage != Stage::ShadowOnly;
+        for draw in model.draws.iter().filter(seen) {
             // Copies of a model share a draw call, except where they have to be sorted.
             let shared = turns.of(draw);
             let all_sorted = shared.is_none();
@@ -398,6 +399,7 @@ pub(super) fn frame_bind_group(
     sampler: &wgpu::Sampler,
     [reflection, cloud_shadow]: [&wgpu::TextureView; 2],
     [lamp_list, bones]: [&wgpu::Buffer; 2],
+    (shadow_maps, shadow_sampler): (&wgpu::TextureView, &wgpu::Sampler),
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("frame"),
@@ -426,6 +428,14 @@ pub(super) fn frame_bind_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: wgpu::BindingResource::TextureView(cloud_shadow),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(shadow_maps),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(shadow_sampler),
             },
         ],
     })

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use render::{AmbientOcclusion, Antialiasing, Camera, Overlay, Renderer, most_samples};
+use render::{
+    AmbientOcclusion, Antialiasing, Camera, Overlay, Renderer, ShadowLevel, most_samples,
+};
 use winit::event::{ElementState, MouseButton};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::KeyCode;
@@ -141,6 +143,9 @@ impl View {
         if let Some(level) = args.ambient_occlusion {
             settings.ambient_occlusion = level;
         }
+        if let Some(level) = args.shadows {
+            settings.shadows = level;
+        }
         if args.distance_given {
             settings.distance = (args.distance / 1000.0).round().max(1.0) as u32;
         }
@@ -174,6 +179,7 @@ impl View {
         crate::route::load_named_shaders(&mut renderer, &world::install_dir());
         renderer.set_antialiasing(Antialiasing::of_level(settings.antialiasing));
         renderer.set_ambient_occlusion(AmbientOcclusion::of_level(settings.ambient_occlusion));
+        renderer.set_shadows(ShadowLevel::of_level(settings.shadows));
         renderer
             .uploader()
             .set_largest_texture(args.textures.unwrap_or(settings.largest_texture()));
@@ -315,6 +321,8 @@ impl View {
             .set_antialiasing(Antialiasing::of_level(settings.antialiasing));
         self.renderer
             .set_ambient_occlusion(AmbientOcclusion::of_level(settings.ambient_occlusion));
+        self.renderer
+            .set_shadows(ShadowLevel::of_level(settings.shadows));
         self.renderer
             .uploader()
             .set_largest_texture(self.args.textures.unwrap_or(settings.largest_texture()));

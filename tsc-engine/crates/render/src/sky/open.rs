@@ -230,7 +230,7 @@ fn lens_source(multisampled: bool) -> String {
         include_str!("lens.wgsl")
     );
     if multisampled {
-        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+        source.replace("texture_depth_2d;", "texture_depth_multisampled_2d;")
     } else {
         source.to_owned()
     }

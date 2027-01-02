@@ -264,6 +264,7 @@ impl<'a> Drawn<'a> {
             model,
             placements,
             poses,
+            casts: true,
         })
     }
 }

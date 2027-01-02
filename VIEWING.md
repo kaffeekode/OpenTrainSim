@@ -101,6 +101,7 @@ picture in `~/.local/share/opentrainsim/screenshots`.
 | `--distance KM` | How far to draw on a route (default 4, max 30). |
 | `--antialiasing LEVEL` | The game's levels: 0 off, 1 FXAA, 2 / 3 FXAA with 4x / 8x MSAA, 4 to 11 FXAA with SSAA (1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2). Without it, the settings page (2 at first). |
 | `--ambient-occlusion LEVEL` | How surfaces near each other keep ambient light off: 0 off, 1 low, 2 medium, 3 high. Without it, the settings page (off at first, as in the game). |
+| `--shadows LEVEL` | Shadows of the sun and the moon: 0 off, 1 to 5 the game's levels from the lowest. Without it, the settings page (3 at first). `--forward-lighting` has none. |
 | `--forward-lighting` | On a route: light as the game does without Deferred Mode: a back fill and a light from below as well, and no lamps. |
 | `--textures PIXELS` | The most pixels along a side of a texture. Without it, the settings page (full at first). At 512 the ground's pictures are halved too. |
 | `--gpu-memory MB` | Draw less when more than this much GPU memory is used. Without it, that happens when the GPU is nearly full. |

@@ -234,6 +234,7 @@ pub(super) fn text_geometry(
                 plain: !is_text,
                 internal,
                 all_views: child_blueprint.all_views,
+                casts: child_blueprint.casts,
                 pose: None,
             })
         })

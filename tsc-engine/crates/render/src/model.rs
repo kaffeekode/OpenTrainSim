@@ -16,9 +16,11 @@ use crate::texture::GpuTexture;
 use crate::windscreen::map_of;
 
 mod bones;
+mod cast;
 mod mesh;
 mod nodes;
 pub(crate) use bones::{Bone, pose as pose_bones};
+pub(crate) use cast::{Cast, CastShape, CastTest};
 use mesh::Range;
 pub(crate) use mesh::{INSTANCE_SLOT, Mesh, NOTHING, layouts};
 pub use nodes::{NodePose, Nodes};
@@ -161,6 +163,8 @@ pub(crate) enum Stage {
     Wire,
     /// From back to front, over everything else. It shows what is behind it itself.
     Glass,
+    /// Never seen: it only throws a shadow.
+    ShadowOnly,
 }
 
 /// How mirror-like a surface is. The strengths are fixed in the original's shaders.
@@ -203,6 +207,8 @@ struct Style<'a> {
     gloss: Gloss,
     /// For [`Look::Stages`].
     technique: Option<&'a Technique>,
+    /// The shadow it throws, if any.
+    cast: Option<Cast>,
 }
 
 /// Which materials of the model draw anything under a Z sorter.
@@ -246,8 +252,9 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
     let (none, even, masked) = (Strength::NONE, Strength::even, Strength::masked);
     match shader.strip_suffix(".fx").unwrap_or(&shader) {
         _ if !material.visible => return None,
-        // The last two are shapes for casting shadows.
-        "invisible" | "stencilshadow" | "trainshadowonly" => return None,
+        // The second is for a way of casting shadows that the game no longer has.
+        "invisible" | "stencilshadow" => return None,
+        "trainshadowonly" | "trainshadowonlydiffuse" => stage = Stage::ShadowOnly,
         // Blended by how much of each pixel the wire covers.
         "opentrainsimwire" => {
             (key.look, key.shape) = (Look::Wire, Shape::Wire);
@@ -332,6 +339,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         stage,
         gloss,
         technique,
+        cast: Cast::of(&shader, &key, stage),
     })
 }
 
@@ -364,7 +372,7 @@ fn passes(key: PipelineKey, stage: Stage) -> Vec<PipelineKey> {
             with(key.look, Mark::OnlyOnLit),
             with(Look::UnlitDecal, Mark::OnlyOnUnlit),
         ],
-        Stage::Sorted | Stage::Wire | Stage::Glass => vec![key],
+        Stage::Sorted | Stage::Wire | Stage::Glass | Stage::ShadowOnly => vec![key],
     }
 }
 
@@ -502,6 +510,8 @@ impl<'a, F: FnMut(&str) -> Option<GpuTexture>> Textures<'a, F> {
 pub(crate) struct GpuDraw {
     pub key: PipelineKey,
     pub stage: Stage,
+    /// The shadow it throws, if any.
+    pub cast: Option<Cast>,
     pub material: usize,
     /// Which map of water it shows, if it is glass.
     pub water_map: usize,
@@ -639,22 +649,27 @@ impl GpuModel {
                 let mut style = styles[draw.material]?;
                 if !draw.bones.is_empty() && style.key.shape == Shape::Mesh {
                     style.key.shape = Shape::Skinned;
+                    let shape = CastShape::Skinned;
+                    style.cast = style.cast.map(|cast| Cast { shape, ..cast });
                 }
                 // The model can ask for sorting where the material does not blend.
-                let stage = if draw.sort.is_some() {
+                let stage = if draw.sort.is_some() && style.stage != Stage::ShadowOnly {
                     Stage::Sorted
                 } else {
                     style.stage
                 };
-                let first = passes(style.key, stage).into_iter().map(|key| (key, stage));
+                // One shadow is enough, whatever it takes to draw it.
+                let cast = (0..).map(|pass| style.cast.filter(|_| pass == 0));
+                let first = passes(style.key, stage).into_iter().zip(cast);
+                let first = first.map(|(key, cast)| (key, stage, cast));
                 let later = later_pass_keys(style.key, style.technique).into_iter();
-                let later = later.map(|key| (key, Stage::Sorted));
+                let later = later.map(|key| (key, Stage::Sorted, None));
                 Some((number, first.chain(later).collect::<Vec<_>>()))
             })
             .collect();
         let keys: Vec<(usize, Vec<PipelineKey>)> = seen
             .iter()
-            .map(|(number, passes)| (*number, passes.iter().map(|(key, _)| *key).collect()))
+            .map(|(number, passes)| (*number, passes.iter().map(|(key, ..)| *key).collect()))
             .collect();
         for &key in keys.iter().flat_map(|(_, keys)| keys) {
             uploader.pipelines.prepare(key);
@@ -666,9 +681,9 @@ impl GpuModel {
             .zip(ranges)
             .flat_map(|((number, passes), range)| {
                 let passes = passes.into_iter();
-                passes.map(move |(key, stage)| (number, range, key, stage))
+                passes.map(move |(key, stage, cast)| (number, range, key, stage, cast))
             })
-            .map(|(number, range, key, stage)| {
+            .map(|(number, range, key, stage, cast)| {
                 let draw = &model.draws[number];
                 let (centre, radius, spread) = draw_bounds(model, draw, key.shape);
                 GpuDraw {
@@ -677,6 +692,7 @@ impl GpuModel {
                     radius,
                     spread,
                     stage,
+                    cast,
                     material: draw.material,
                     water_map: map_of(&model.materials[draw.material].name),
                     node: draw.transform,
@@ -826,11 +842,33 @@ impl GpuModel {
         pose: Option<&NodePose>,
         night: bool,
     ) -> bool {
+        let depth = |point: Vec3| place.transform_point3(point).dot(view.ahead);
+        self.shows_by(draw, view, pose, night, depth)
+    }
+
+    /// As [`shows`](Self::shows), with the depth that each point of the model counts as having.
+    pub(crate) fn shows_by(
+        &self,
+        draw: &GpuDraw,
+        view: &View,
+        pose: Option<&NodePose>,
+        night: bool,
+        depth: impl Fn(Vec3) -> f32,
+    ) -> bool {
         self.nodes.is_visible(draw.node, pose, night)
             && draw.lod.iter().all(|range| {
-                let depth = place.transform_point3(range.point).dot(view.ahead) * self.detail(view);
+                let depth = depth(range.point) * self.detail(view);
                 depth <= range.nearer_than && depth > range.further_than
             })
+    }
+
+    /// A sphere around a copy, relative to the camera.
+    pub(crate) fn sphere(&self, placement: &Placement, view: &View) -> (Vec3, f32) {
+        let offset = (placement.position - view.eye).as_vec3();
+        (
+            offset + placement.axes * self.centre,
+            self.radius * stretch(&placement.axes),
+        )
     }
 
     /// Whether a draw shows in a copy whose level of detail is given, as if every point that
@@ -997,6 +1035,7 @@ mod tests {
                 .unwrap()
                 .key,
             stage: Stage::Solid,
+            cast: None,
             material: 0,
             water_map: 0,
             node: None,
@@ -1114,7 +1153,7 @@ mod tests {
         for (shader, look, shape, stage) in cases {
             assert_eq!(drawn(shader), Some((look, shape, stage)), "{shader}");
         }
-        for shader in ["StencilShadow.fx", "TrainShadowOnly.fx", "Invisible"] {
+        for shader in ["StencilShadow.fx", "Invisible"] {
             assert_eq!(drawn(shader), None, "{shader}");
         }
     }

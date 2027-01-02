@@ -4,7 +4,7 @@ use particles::Quality;
 use std::path::PathBuf;
 
 use glam::DVec3;
-use render::{AmbientOcclusion, Antialiasing, Camera};
+use render::{AmbientOcclusion, Antialiasing, Camera, ShadowLevel};
 
 use crate::camera::{BASE_FOV, View};
 use crate::hud::Mode;
@@ -26,6 +26,8 @@ usage: viewer [options]                    choose a route and train in the windo
                              1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2. Without it, the one on the settings page (2)
   --ambient-occlusion LEVEL  how surfaces keep ambient light off each other: 0 off, 1 low, 2 medium, 3 high.
                              Without it, the one on the settings page (0)
+  --shadows LEVEL            shadows of the sun and the moon: 0 off, 1 to 5 the game's levels from the lowest.
+                             Without it, the one on the settings page (3)
   --forward-lighting         light as the game does without its Deferred Mode: the sun or moon, a back
                              fill and a light from below, and no lamps (routes only)
   --hide NODE[,NODE...]      leave out these nodes of a model and everything attached to them
@@ -112,6 +114,8 @@ pub struct Args {
     pub antialiasing: Option<usize>,
     /// The ambient occlusion level, if given.
     pub ambient_occlusion: Option<usize>,
+    /// The level of the shadows, if given.
+    pub shadows: Option<usize>,
     pub camera: Option<Camera>,
     pub hidden: Vec<String>,
     /// Animation files, each with the second to pose the model at.
@@ -293,7 +297,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let mut season = None;
     let mut weather = None;
     let (mut hud_given, mut distance_given, mut size_given) = (false, false, false);
-    let (mut set_fov, mut antialiasing, mut ambient_occlusion) = (None, None, None);
+    let (mut set_fov, mut antialiasing) = (None, None);
+    let (mut ambient_occlusion, mut shadows) = (None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -315,6 +320,12 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 ambient_occlusion = Some(
                     level.ok_or_else(|| format!("--ambient-occlusion is 0 to 3, not {text:?}"))?,
                 );
+            }
+            "--shadows" => {
+                let text = value()?;
+                let level = text.parse().ok();
+                let level = level.filter(|&level| level < ShadowLevel::LEVELS.len());
+                shadows = Some(level.ok_or_else(|| format!("--shadows is 0 to 5, not {text:?}"))?);
             }
             "--hide" => hidden.extend(value()?.split(',').map(str::to_owned)),
             "--set" => {
@@ -466,6 +477,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         set_fov,
         antialiasing,
         ambient_occlusion,
+        shadows,
         camera,
         hidden,
         poses,
@@ -645,6 +657,14 @@ mod tests {
         assert_eq!(level("a --ambient-occlusion 3"), Ok(Some(3)));
         assert!(level("a --ambient-occlusion 4").is_err());
         assert!(level("a --ambient-occlusion on").is_err());
+    }
+
+    #[test]
+    fn reads_the_level_of_the_shadows() {
+        let level = |line: &str| parsed(line).map(|args| args.unwrap().shadows);
+        assert_eq!(level("a"), Ok(None));
+        assert_eq!(level("a --shadows 5"), Ok(Some(5)));
+        assert!(level("a --shadows 6").is_err());
     }
 
     #[test]

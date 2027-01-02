@@ -41,10 +41,10 @@ fn vertex(
         position += vec3f(sway.x, height, sway.y);
     }
 
+    let sun = frame.sun_colour * sun_left(place, vec3f(0.0, 1.0, 0.0));
     let light = saturate(
         frame.ambient
-            + (frame.sun_colour + frame.fill_colours[0] + frame.fill_colours[1])
-                * frame.reflection_share
+            + (sun + frame.fill_colours[0] + frame.fill_colours[1]) * frame.reflection_share
     );
     // One card has the picture's left edge at the first half, the other at the second.
     let across = select(0.5, select(0.0, 1.0, half >= 2u), corner.x == 1u);

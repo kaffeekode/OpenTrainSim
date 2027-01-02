@@ -17,7 +17,7 @@ impl Crowd {
         let mut models: Vec<(Arc<GpuModel>, Vec<Placement>)> = Vec::new();
         let mut moving: Vec<Vec<Option<Moving>>> = Vec::new();
         let mut clocks = Vec::new();
-        let mut surfaces = Vec::new();
+        let (mut surfaces, mut casts) = (Vec::new(), Vec::new());
         let mut texted = HashMap::new();
         let mut levers: HashMap<Guid, Vec<_>> = HashMap::new();
         for object in objects {
@@ -29,6 +29,7 @@ impl Crowd {
                     models.push((part.model.clone(), Vec::new()));
                     moving.push(Vec::new());
                     surfaces.push(part.pickable.then(|| part.surfaces.clone()));
+                    casts.push(part.casts);
                     if let Some(face) = &part.clock {
                         clocks.push((models.len() - 1, face.clone()));
                     }
@@ -48,7 +49,7 @@ impl Crowd {
                         at
                     }
                     _ => *index
-                        .entry(Arc::as_ptr(&part.model))
+                        .entry((Arc::as_ptr(&part.model), part.casts))
                         .or_insert_with(|| add(&mut models)),
                 };
                 let offset = place.axes * part.to_object.w_axis.truncate();
@@ -81,6 +82,7 @@ impl Crowd {
         let mut crowd = Self {
             models,
             surfaces,
+            casts,
             moving,
             clocks,
             known,
@@ -220,6 +222,11 @@ impl Crowd {
                     })
                 })
             })
+    }
+
+    /// Whether each of [`models`](Self::models) throws shadows.
+    pub fn casts(&self) -> &[bool] {
+        &self.casts
     }
 
     /// Lets time pass for everything that plays an animation.

@@ -44,6 +44,8 @@ pub struct Part {
     surfaces: Arc<PickMesh>,
     /// Whether a sight line stops at them.
     pickable: bool,
+    /// Whether it throws shadows.
+    casts: bool,
     to_object: Mat4,
     /// What its blueprint says of its [`Placement::palettes`]; `None` for any.
     palettes: [Option<u8>; 2],
@@ -387,6 +389,8 @@ pub struct Crowd {
     pub models: Vec<(Arc<GpuModel>, Vec<Placement>)>,
     /// The surfaces of each model, in the same order.
     surfaces: Vec<Option<Arc<PickMesh>>>,
+    /// Whether each model throws shadows, in the same order.
+    casts: Vec<bool>,
     /// For each placement of each model: what moves it, if anything. Empty for a model none of whose
     /// copies move.
     moving: Vec<Vec<Option<Moving>>>,

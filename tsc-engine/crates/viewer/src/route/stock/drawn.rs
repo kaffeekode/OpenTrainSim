@@ -2,8 +2,13 @@
 
 use super::*;
 
-/// A model with where each copy stands and how its nodes are posed.
-type Copies<'a> = (Arc<GpuModel>, Vec<Placement>, Vec<Option<&'a NodePose>>);
+/// A model with where each copy stands, how its nodes are posed, and whether they throw shadows.
+type Copies<'a> = (
+    Arc<GpuModel>,
+    Vec<Placement>,
+    Vec<Option<&'a NodePose>>,
+    bool,
+);
 
 /// From a child of a vehicle to the vehicle. `matrix` counts from the node called `parent_node` of
 /// the vehicle's model ([`render::Nodes::find_parent`]), where that is now, or from the vehicle itself if there is none.
@@ -25,25 +30,37 @@ pub(super) fn to_vehicle(
 pub struct Drawn<'a> {
     models: Vec<Copies<'a>>,
     /// Where in `models` each is.
-    known: HashMap<*const GpuModel, usize>,
+    known: HashMap<(*const GpuModel, bool), usize>,
 }
 
 impl<'a> Drawn<'a> {
-    pub fn add(&mut self, model: Arc<GpuModel>, place: Placement, pose: Option<&'a NodePose>) {
+    pub fn add(
+        &mut self,
+        model: Arc<GpuModel>,
+        place: Placement,
+        pose: Option<&'a NodePose>,
+        casts: bool,
+    ) {
         let models = &mut self.models;
-        let at = *self.known.entry(Arc::as_ptr(&model)).or_insert_with(|| {
-            models.push((model, Vec::new(), Vec::new()));
-            models.len() - 1
-        });
+        let at = *self
+            .known
+            .entry((Arc::as_ptr(&model), casts))
+            .or_insert_with(|| {
+                models.push((model, Vec::new(), Vec::new(), casts));
+                models.len() - 1
+            });
         models[at].1.push(place);
         models[at].2.push(pose);
     }
 
     pub fn batches(&self) -> impl Iterator<Item = Batch<'_>> {
-        self.models.iter().map(|(model, placements, poses)| Batch {
-            model,
-            placements,
-            poses,
-        })
+        self.models
+            .iter()
+            .map(|(model, placements, poses, casts)| Batch {
+                model,
+                placements,
+                poses,
+                casts: *casts,
+            })
     }
 }

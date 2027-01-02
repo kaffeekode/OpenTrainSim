@@ -493,7 +493,7 @@ impl Stock {
             let Some(place) = car.place else { continue };
             let own = || car.lettered.clone().or_else(|| car.model.as_ref()?.model());
             if let (true, Some(model)) = (car.views.body.drawn(hidden), own()) {
-                drawn.add(model, place, car.pose.as_ref());
+                drawn.add(model, place, car.pose.as_ref(), true);
             }
             let children = car.text_models.iter().enumerate();
             for (number, child) in children.filter(|(_, child)| match child.internal {
@@ -515,7 +515,7 @@ impl Stock {
                     // For those seated in it. The car moves, so its number stands for the place.
                     palettes: palettes(child.palettes, DVec3::ZERO, &[index, number]),
                 };
-                drawn.add(model, placement, child.pose.as_ref());
+                drawn.add(model, placement, child.pose.as_ref(), child.casts);
             }
         }
     }

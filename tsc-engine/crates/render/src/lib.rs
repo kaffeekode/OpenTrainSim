@@ -19,6 +19,7 @@ mod pick;
 mod precipitation;
 mod renderer;
 mod shade;
+mod shadow;
 mod sky;
 mod smoke;
 mod stages;
@@ -45,6 +46,7 @@ pub use renderer::{
     Scene, Stills, Uploader, emptied, most_samples,
 };
 pub use shade::Shade;
+pub use shadow::ShadowLevel;
 pub use sky::{Dome, OpenSky, OpenSkyArt, Sky, SkySprite, Star};
 pub use smoke::{Puff, PuffArt, PuffGroup, PuffLight, Smoke};
 pub use texture::GpuTexture;

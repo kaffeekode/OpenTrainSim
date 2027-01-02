@@ -7,10 +7,12 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use super::frame::Turns;
+use super::shadows::CastCalls;
 use super::still::{Still, buffer};
 use super::{Call, Uploader};
 use crate::camera::View;
 use crate::model::{GpuDraw, GpuModel, Placement, Stage};
+use crate::shadow;
 
 /// How far each level of a grove that thins out reaches, in metres.
 const THINNING: [f32; 8] = [500.0, 750.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0];
@@ -72,33 +74,75 @@ impl Grove {
         &self.model
     }
 
+    /// A sphere around the origins of the plants, relative to the camera.
+    fn sphere(&self, view: &View) -> (glam::Vec3, f32) {
+        let [low, high] = self.bounds;
+        let centre = ((low + high) / 2.0 - view.eye).as_vec3();
+        (centre, ((high - low).length() / 2.0) as f32)
+    }
+
     /// The draws that show, all with the same copies, how many those are and how near they come.
     fn shown(
         &self,
         view: &View,
         night: bool,
+        sees: impl Fn(glam::Vec3, f32) -> bool,
     ) -> Option<(impl Iterator<Item = &GpuDraw>, usize, f32)> {
         let (low, high) = (self.bounds[0], self.bounds[1]);
         let (depth, count) = self.levels.at(view.eye, [low, high], self.still.count)?;
-        let centre = ((low + high) / 2.0 - view.eye).as_vec3();
-        let radius = ((high - low).length() / 2.0) as f32;
-        if count == 0 || !view.sees(centre, radius + self.still.reach * self.still.stretch) {
+        let (centre, radius) = self.sphere(view);
+        if count == 0 || !sees(centre, radius + self.still.reach * self.still.stretch) {
             return None;
         }
         let draws = self.model.draws.iter().zip(&self.planted);
         let draws = draws.filter_map(|(draw, planted)| planted.then_some(draw));
+        let draws = draws.filter(|draw| draw.stage != Stage::ShadowOnly);
         Some((
             draws.filter(move |draw| self.model.shows_at(draw, depth, night)),
             count,
             centre.length() - radius,
         ))
     }
+
+    /// Adds the calls for its shadows.
+    pub(super) fn cast<'a>(
+        &'a self,
+        view: &View,
+        cover: &shadow::Cast,
+        night: bool,
+        casts: &mut CastCalls<'a>,
+    ) {
+        let sees = |centre, radius| cover.reached(centre, radius) != 0;
+        let Some((draws, count, _)) = self.shown(view, night, sees) else {
+            return;
+        };
+        let (centre, radius) = self.sphere(view);
+        let reached = cover.reached(centre, radius + self.still.reach * self.still.stretch);
+        for draw in draws.filter(|draw| draw.cast.is_some()) {
+            let Some(copies) = self.still.instances(draw, &(0..count)) else {
+                continue;
+            };
+            for (part, calls) in casts.iter_mut().enumerate() {
+                if reached >> part & 1 == 1 {
+                    calls.push(Call::still(
+                        &self.model,
+                        draw,
+                        copies.clone(),
+                        &self.copies,
+                        0.0,
+                    ));
+                }
+            }
+        }
+    }
 }
 
 /// Adds the calls for the groves.
 pub(super) fn add_calls<'a>(groves: &[&'a Grove], view: &View, night: bool, turns: &mut Turns<'a>) {
     for &grove in groves {
-        let Some((draws, count, away)) = grove.shown(view, night) else {
+        let Some((draws, count, away)) =
+            grove.shown(view, night, |centre, radius| view.sees(centre, radius))
+        else {
             continue;
         };
         for draw in draws {

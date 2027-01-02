@@ -99,6 +99,11 @@ pub(crate) struct ModelPipelines {
     made: RwLock<Made>,
 }
 
+/// How an [`Instance`] is laid out.
+pub(super) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    6 => Float32x3, 7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 10 => Uint32, 15 => Uint32
+];
+
 type Made = HashMap<(Form, PipelineKey), wgpu::RenderPipeline>;
 
 impl ModelPipelines {
@@ -124,6 +129,11 @@ impl ModelPipelines {
 
     fn form(&self) -> Form {
         *self.form.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What all of them are made of.
+    pub fn shader(&self) -> &wgpu::ShaderModule {
+        &self.shader
     }
 
     /// Those there are now, by form and key.
@@ -204,10 +214,6 @@ impl ModelPipelines {
                 operation: wgpu::BlendOperation::Add,
             },
         });
-        let instance_attributes = wgpu::vertex_attr_array![
-            6 => Float32x3, 7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 10 => Uint32,
-            15 => Uint32
-        ];
         let (corners, [tangent, second_uv, more_uv, skin]) = layouts(&key);
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -232,7 +238,7 @@ impl ModelPipelines {
                         Some(wgpu::VertexBufferLayout {
                             array_stride: size_of::<Instance>() as u64,
                             step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &instance_attributes,
+                            attributes: &INSTANCE_ATTRIBUTES,
                         }),
                         Some(tangent),
                         Some(second_uv),

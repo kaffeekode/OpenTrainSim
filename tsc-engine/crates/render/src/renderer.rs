@@ -2,7 +2,7 @@
 //!
 //! This file holds the `Renderer` and `render`. The children: `pipelines` builds the render pipelines,
 //! `frame` plans a frame and makes its buffers and bind groups, `post` is the antialiasing,
-//! `occlusion` darkens what is near something else,
+//! `occlusion` darkens what is near something else, `shadows` draws what the sun reaches,
 //! `environment` is the light and air, and `uploader` puts things on the GPU.
 
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use crate::clouds::{CloudLayer, CloudPipelines};
 use crate::clusters;
 use crate::detail::Detail;
 use crate::flora::{Flora, Meadow};
-use crate::ground::{Ground, GroundTile};
+use crate::ground::{Ground, GroundTile, PlacedGround};
 use crate::lamp::{self, Flare, GpuLamp, Lamp, MAX_LAMPS, QUAD_ATTRIBUTES, Quad};
 use crate::memory::{FrameCounts, MemoryReport};
 use crate::model::{
@@ -26,6 +26,7 @@ use crate::model::{
 };
 use crate::precipitation::{Particles, Precipitation};
 use crate::shade::{self, GpuShade, MAX_SHADES, Shade};
+use crate::shadow::{self, GpuShadows, ShadowLevel};
 use crate::sky::{OpenSkyArt, SkySprite};
 use crate::smoke::{Smoke, SmokePipelines};
 use crate::texture;
@@ -40,6 +41,7 @@ mod occlusion;
 mod passes;
 mod pipelines;
 mod post;
+mod shadows;
 mod skies;
 mod still;
 mod uploader;
@@ -56,6 +58,8 @@ pub(crate) use pipelines::{Form, layout, multisample_state};
 pub(crate) use post::picture;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
+pub(crate) use shadows::cast_pipeline;
+use shadows::{Casters, Shadows};
 use skies::{Eye, Skies};
 pub use still::Stills;
 pub use uploader::Uploader;
@@ -96,6 +100,7 @@ struct FrameUniform {
     cloud_shadow: [[f32; 4]; 2],
     lamps: [GpuLamp; MAX_LAMPS],
     shades: [GpuShade; MAX_SHADES],
+    shadows: GpuShadows,
 }
 
 /// Copies of one model.
@@ -106,6 +111,8 @@ pub struct Batch<'a> {
     /// Where the nodes of each copy are, in the order of `placements`. A shorter list, or a
     /// `None`, leaves the copy as the model has it.
     pub poses: &'a [Option<&'a NodePose>],
+    /// Whether it throws shadows.
+    pub casts: bool,
 }
 
 /// Everything in one frame.
@@ -129,6 +136,8 @@ pub struct Scene<'a> {
     pub clouds: &'a [&'a CloudLayer],
     /// Whether they throw shadows.
     pub cloud_shadows: bool,
+    /// Whether the camera sits in a vehicle, where the sun's shadows have to be finer.
+    pub inside: bool,
     /// What the water on the windows does now. Most frames have none.
     pub glass: Option<&'a GlassStep<'a>>,
 }
@@ -260,10 +269,12 @@ pub struct Renderer {
     waters: Waters,
     skies: Skies,
     wet_glass: WetGlass,
+    shadows: Shadows,
     environment: Environment,
     instances: wgpu::Buffer,
     /// That of the last frame, emptied.
     plan: Plan<'static>,
+    casters: Casters<'static>,
     antialiasing: Antialiasing,
     ambient_occlusion: AmbientOcclusion,
     /// `None` with the setting off.
@@ -313,10 +324,16 @@ impl Renderer {
             has_dynamic_offset: false,
             min_binding_size: None,
         };
+        let depths = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let compare = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison);
         let frame_layout = layout(
             &device,
             "frame",
-            &[uniform, sampler, cube, list, list, image],
+            &[uniform, sampler, cube, list, list, image, depths, compare],
         );
         let material_layout = layout(&device, "material", &[uniform, image, image, image, image]);
         let behind_layout = windscreen::behind_layout(&device);
@@ -361,6 +378,7 @@ impl Renderer {
         let bones = bone_buffer(&device, 256);
         let stand_in = texture::solid_cube(&device, &queue, [120, 140, 165, 255]);
         let skies = Skies::new(&device, &queue, format, &frame_layout, antialiasing.samples);
+        let shadows = Shadows::new(&device);
         let [frame_bind_group, mirror_bind_group] =
             [&frame_uniform, &mirror_uniform].map(|uniform| {
                 frame_bind_group(
@@ -370,6 +388,7 @@ impl Renderer {
                     &sampler,
                     [&stand_in, skies.shadow()],
                     [&lamp_list, &bones],
+                    shadows.bound(),
                 )
             });
         let flares = Flares::new(
@@ -399,9 +418,11 @@ impl Renderer {
             flora,
             waters,
             skies,
+            shadows,
             wet_glass,
             instances,
             plan: Plan::default(),
+            casters: Casters::default(),
             uploader,
             format,
             frame_layout,
@@ -536,6 +557,16 @@ impl Renderer {
         self.occlusion = Occlusion::new(self.device(), self.format, level, samples);
     }
 
+    /// How good the shadows of the sun are from now on, or that there are none.
+    pub fn set_shadows(&mut self, level: Option<ShadowLevel>) {
+        let changed = self
+            .shadows
+            .set_level(&self.uploader, &self.frame_layout, level);
+        if changed {
+            self.bind_frame();
+        }
+    }
+
     /// How far away models keep their detail from now on.
     pub fn set_detail(&mut self, detail: Detail) {
         self.detail = detail;
@@ -606,17 +637,21 @@ impl Renderer {
     }
 
     fn bind_frame(&mut self) {
+        let group = |uniform: &wgpu::Buffer, maps: (&_, &_)| {
+            frame_bind_group(
+                &self.uploader.device,
+                &self.frame_layout,
+                uniform,
+                &self.sampler,
+                [&self.reflection, self.skies.shadow()],
+                [&self.lamp_list, &self.bones],
+                maps,
+            )
+        };
+        self.shadows.bind(group);
         [self.frame_bind_group, self.mirror_bind_group] =
-            [&self.frame_uniform, &self.mirror_uniform].map(|uniform| {
-                frame_bind_group(
-                    self.device(),
-                    &self.frame_layout,
-                    uniform,
-                    &self.sampler,
-                    [&self.reflection, self.skies.shadow()],
-                    [&self.lamp_list, &self.bones],
-                )
-            });
+            [&self.frame_uniform, &self.mirror_uniform]
+                .map(|uniform| group(uniform, self.shadows.bound()));
     }
 
     /// The format of the views that are drawn to.
@@ -698,6 +733,7 @@ impl Renderer {
         let sun_view = self
             .skies
             .renew_shadow(shadows, time, camera.position, towards);
+        let cover = self.shadows.cover(&seen, surroundings, scene.inside);
         let uniform = FrameUniform {
             view_projection: seen.matrix,
             sun_direction: surroundings
@@ -726,6 +762,10 @@ impl Renderer {
             cloud_shadow: self.skies.shadow_rows(camera.position),
             lamps,
             shades,
+            shadows: cover
+                .as_ref()
+                .map(shadow::Cast::uniform)
+                .unwrap_or_default(),
         };
         let [r, g, b] = surroundings.background.map(f64::from);
         // Without deferred mode the game has no ambient occlusion either.
@@ -740,14 +780,26 @@ impl Renderer {
         self.queue()
             .write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
 
-        let plan = plan(
-            std::mem::take(&mut self.plan).emptied(),
-            &seen,
-            scene.batches,
-            (scene.stills, scene.groves),
-            self.environment.night,
-            &lamps[..lamp_count as usize],
-        );
+        let planted = (scene.stills, scene.groves);
+        let night = self.environment.night;
+        let empty = std::mem::take(&mut self.plan);
+        let no_casters = std::mem::take(&mut self.casters);
+        let (mut plan, mut casters) = std::thread::scope(|scope| {
+            // What throws shadows is looked for meanwhile.
+            let casters = cover.as_ref().map(|cover| {
+                let (seen, batches) = (&seen, scene.batches);
+                let empty = no_casters.emptied();
+                scope.spawn(move || shadows::casters(empty, seen, cover, batches, planted, night))
+            });
+            let lamps = &lamps[..lamp_count as usize];
+            let plan = plan(empty.emptied(), &seen, scene.batches, planted, night, lamps);
+            let casters = casters.map(|found| match found.join() {
+                Ok(found) => found,
+                Err(panic) => std::panic::resume_unwind(panic),
+            });
+            (plan, casters.unwrap_or_default())
+        });
+        casters.append_to(&mut plan.instances, &mut plan.bones);
         let Plan {
             calls,
             instances,
@@ -872,6 +924,14 @@ impl Renderer {
             self.skies
                 .draw_shadow(queue, &mut encoder, &uniform, scene.clouds);
         }
+        if let Some(cover) = &cover {
+            let ground = scene
+                .ground
+                .map(|(ground, tiles)| ground.place(self, &seen, tiles));
+            let drawn = (ground.as_ref(), time);
+            self.shadows
+                .draw(self, &mut encoder, &uniform, cover, &casters.calls, drawn);
+        }
         self.skies.draw_clouds(
             device,
             &mut encoder,
@@ -889,6 +949,8 @@ impl Renderer {
                 // Which lamps reach where is only known for the camera itself.
                 lamp_count: 0,
                 shade_count: 0,
+                // The maps are for places around the camera itself.
+                shadows: GpuShadows::default(),
                 eye_tile,
                 eye: pad(eye.to_array()),
                 camera_right: camera.right().extend(0.0).to_array(),
@@ -1001,6 +1063,7 @@ impl Renderer {
         }
         self.queue().submit([encoder.finish()]);
         self.plan = plan.emptied();
+        self.casters = casters.emptied();
     }
 
     fn draw_calls(&self, pass: &mut wgpu::RenderPass, calls: &[Call], time: f64) {

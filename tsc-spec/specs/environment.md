@@ -358,6 +358,42 @@ Two things keep daylight out, and neither touches the lamps. Both are per pixel.
     1 at the first and last ring of the sweep, 0 at all others. If the first (last) step is 9 m or longer, a ring is added 9 m
     from that end. So daylight fades out over at most 9 m, at both ends of every piece. This also works without Deferred Mode.
 
+## Shadows of the sun
+Deferred Mode only, and only with option 22 `DetailHighDetailShadows` on. What the shaders do is from the installed ones
+(`ShadowFns.fxh`, `DepthFns.fxh`, `DeferredDirectional.fx` and those of the materials).
+
+49. The sun (or moon) has one shadow map for each part of the distance from the camera. The result, 0 to 1, multiplies the
+    light's diffuse part and its highlight, not the ambient light, and so does the cloud shadow of its place. A surface that
+    faces away from the light is in shadow. For flora without a normal it scales the global light above the ambient.
+50. Parts end at these distances (the table's share times 2500 m). Cab and passenger view (taken to be cameras 0 and 5)
+    have their own. The nearest is only as long as a cab, presumably so that roof and walls keep the sun off the desk:
+
+| Level | Parts end at, outside views | In cab and passenger view | Map, pixels a side |
+|---|---|---|---|
+| 0 | 250 m | 100 m | 512 |
+| 1 | 125, 250 m | 2.5, 100 m | 640 |
+| 2 | 25, 100, 750 m | 2.5, 100, 750 m | 768 |
+| 3 | 20, 40, 125, 750 m | 2, 5, 100, 750 m | 1024 |
+| 4 | 12.5, 25, 62.5, 187.5, 750 m | 1, 2.5, 25, 187.5, 750 m | 1024 |
+
+    Level = 5 − option 30 `DetailShadowQuality`, at most 4 (that the option's own number goes in is inferred).
+51. A pixel takes the mean of 3 × 3 comparisons at high and medium quality, one at low, each smoothed over 2 × 2 texels.
+52. A place is looked up in the nearest part whose map contains it, whatever its distance. Beyond the last map it is lit.
+    The shader can blend into the next part near the edge of a map, and from the last one to lit; whether that is switched
+    on was not found.
+53. Before the comparison a place is moved towards the light by a constant and by a second one divided by normal · light, both
+    growing with the size of a texel, and by 0.005 of its depth in the view.
+54. What throws a shadow is what has a shader with a depth technique: nearly all of the `Train…`, `Loft…`, `Tex…`, track,
+    `Skin…`, `TrainFlora` and water ones.
+    - Cut out by the alpha test of the material. Where the alpha is over 0.5 instead: `TrainGlass`, the blended lofts, decal lofts.
+      Never cut out: `TrainSpecEnvMask`, the palette shaders, vertex coloured ones.
+    - `TrainShadowOnly` and `TrainShadowOnlyDiffuse` are drawn into the maps only.
+    - None of their own: `TrainViewFacingFlora`, `TrainUprightViewFacingFlora`, `TrainGlassWeatherEffects`, `StencilShadow`,
+      particles and the older named materials.
+    - The terrain is drawn into them lowered by 2 m along its normals. Lofts show both sides, the rest what the material shows.
+55. Not traced: whether `CastsShadows` of a render blueprint decides it too (installed ones have `eFalse` for the glow of lamps and
+    little else), and which models of the vehicle the camera is in are drawn into the maps.
+
 ## Timing
 Lights and sky colours are recomputed by the time-of-day update; the clock advances by frame time ×
 `TimeScaler` and wraps at 86400. Weather is updated each frame and measured in that clock's time.

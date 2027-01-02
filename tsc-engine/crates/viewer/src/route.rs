@@ -469,6 +469,8 @@ struct TextModel {
     internal: bool,
     /// Seen from inside and outside.
     all_views: bool,
+    /// Whether it throws shadows.
+    casts: bool,
     /// Where its nodes are once scripts have shown and hidden them.
     pose: Option<NodePose>,
 }
@@ -1556,10 +1558,12 @@ impl RouteView {
             .models
             .iter()
             .zip(crowd_poses.each())
-            .map(|((model, placements), poses)| Batch {
+            .zip(self.crowd.casts())
+            .map(|(((model, placements), poses), casts)| Batch {
                 model,
                 placements,
                 poses,
+                casts: *casts,
             })
             .collect();
         batches.extend(people.batches(&people_poses));
@@ -1610,6 +1614,7 @@ impl RouteView {
                     model,
                     placements,
                     poses,
+                    casts: true,
                 });
             }
             if let Some((model, _)) = &train.cab {
@@ -1617,6 +1622,7 @@ impl RouteView {
                     model,
                     placements: &cab_place,
                     poses: &cab_poses,
+                    casts: true,
                 });
             }
             if let Some((model, _)) = &passenger {
@@ -1624,6 +1630,7 @@ impl RouteView {
                     model,
                     placements: &passenger_place,
                     poses: &[None],
+                    casts: true,
                 });
             }
         }
@@ -1655,12 +1662,14 @@ impl RouteView {
                 model: &part.model,
                 placements,
                 poses,
+                casts: true,
             });
         }
         batches.extend(self.blades.values().flatten().map(|blade| Batch {
             model: &blade.model,
             placements: std::slice::from_ref(&blade.placed),
             poses: &[],
+            casts: true,
         }));
         let eye = camera.position;
         let darkness = self.surroundings.darkness();
@@ -1702,6 +1711,8 @@ impl RouteView {
             waters: &waters,
             clouds: &clouds,
             cloud_shadows: self.surroundings.cloud_shadows(),
+            // ASSUMPTION(Q168): only what is seen of the vehicle throws shadows.
+            inside: self.inside.is_some(),
             precipitation: precipitation.as_ref(),
             smoke: Some(self.smoke.drawn()),
             batches: &batches,

@@ -20,6 +20,8 @@ pub struct ObjectBlueprint {
     pub clock: Option<Clock>,
     /// Sight lines stop at the model (`Pickable` is not `eFalse`).
     pub pickable: bool,
+    /// It throws shadows (`CastsShadows` is not `eFalse`).
+    pub casts: bool,
     /// The model is only seen from inside (`ViewType` `InternalView`).
     pub internal_view: bool,
     /// It is drawn by `cAnimObjectRender` and has animations: its nodes are found by the start of
@@ -243,6 +245,8 @@ impl ObjectBlueprint {
             let internal_view =
                 parts().any(|part| part.find_text("ViewType") == Some("InternalView"));
             let pickable = !parts().any(|part| part.find_text("Pickable") == Some("eFalse"));
+            // ASSUMPTION(Q167): this is what decides it.
+            let casts = !parts().any(|part| part.find_text("CastsShadows") == Some("eFalse"));
             let all_views = parts().any(|part| part.find_text("ViewType") == Some("AllViews"));
             let named_animations = parts()
                 .flat_map(|part| part.objects("AnimSet"))
@@ -293,6 +297,7 @@ impl ObjectBlueprint {
                 internal_view,
                 animated_model,
                 pickable,
+                casts,
                 all_views,
                 palettes,
                 light,
@@ -608,6 +613,7 @@ mod tests {
             r#"<cBlueprintLoader xmlns:d="http://www.kuju.com/TnT/2003/Delta"><Blueprint>
             <cSignalBlueprint>
                 <_object><cSceneryRenderBlueprint><GeometryID>P\Q\[00]Post</GeometryID>
+                <CastsShadows d:type="cDeltaString">eTrue</CastsShadows>
                 <Palettised d:type="cDeltaString">eTrue</Palettised>
                 <Palette0Index d:type="sInt32">-1</Palette0Index>
                 <Palette1Index d:type="sInt32">3</Palette1Index>
@@ -626,6 +632,9 @@ mod tests {
         let plain = xml.replace(">eTrue</Palettised>", ">eFalse</Palettised>");
         let plain = ObjectBlueprint::read(plain.as_bytes()).unwrap();
         assert_eq!(plain.palettes, [Some(0); 3]);
+        let dark = xml.replace(">eTrue</CastsShadows>", ">eFalse</CastsShadows>");
+        let dark = ObjectBlueprint::read(dark.as_bytes()).unwrap();
+        assert!(blueprint.casts && !dark.casts);
         assert_eq!(blueprint.geometry.as_deref(), Some(r"P\Q\[00]Post"));
         assert_eq!(blueprint.children.len(), 1);
         assert_eq!(blueprint.children[0].blueprint.path, "lamp.xml");

@@ -7,10 +7,12 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use super::frame::{Turns, emptied};
+use super::shadows::CastCalls;
 use super::{Batch, Call, Instance};
 use crate::camera::View;
 use crate::model::{GpuDraw, GpuModel, Placement, Stage, stretch};
 use crate::renderer::Uploader;
+use crate::shadow;
 
 /// Fewer copies of a model than this are not worth it.
 const FEWEST: usize = 256;
@@ -41,6 +43,58 @@ pub(super) struct Still {
     /// The model's [`full_reach`](GpuModel::full_reach).
     pub reach: f32,
     groups: Vec<Group>,
+}
+
+/// The copies of one model, and the buffer their matrices are in.
+pub(super) struct Standstill<'a> {
+    still: &'a Still,
+    copies: &'a wgpu::Buffer,
+}
+
+impl<'a> Standstill<'a> {
+    /// Adds the calls for the groups that throw a shadow alike, and gives `apart` the copies that have
+    /// to be looked at one by one.
+    pub fn cast(
+        &self,
+        model: &'a GpuModel,
+        view: &View,
+        cover: &shadow::Cast,
+        night: bool,
+        casts: &mut CastCalls<'a>,
+        apart: &mut dyn FnMut(Range<usize>),
+    ) {
+        for group in &self.still.groups {
+            let (centre, around) = group.sphere(self.still.reach, view);
+            let reached = cover.reached(centre, around);
+            if reached == 0 {
+                continue;
+            }
+            let in_view = view.sees(centre, around);
+            // Some may be in view and others not.
+            let middle = shadow::depth(view, in_view, centre);
+            let alike = match group.shown_at(model, view, night, middle) {
+                Shown::Not => continue,
+                Shown::Apart => {
+                    apart(group.copies.clone());
+                    continue;
+                }
+                Shown::Alike(alike) => alike,
+            };
+            for (number, draw) in model.draws.iter().enumerate() {
+                if alike >> number & 1 == 0 || draw.cast.is_none() {
+                    continue;
+                }
+                let Some(copies) = self.still.instances(draw, &group.copies) else {
+                    continue;
+                };
+                for (part, calls) in casts.iter_mut().enumerate().take(cover.count()) {
+                    if reached >> part & 1 == 1 {
+                        calls.push(Call::still(model, draw, copies.clone(), self.copies, 0.0));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Copies that stand close to each other.
@@ -99,6 +153,18 @@ impl Stills {
         Some(Self {
             copies: buffer(uploader, &instances)?,
             models: stills,
+        })
+    }
+
+    /// The copies of a batch, if it has them here and none is posed: poses move, hide or fade copies,
+    /// which these cannot.
+    pub(super) fn standing(&self, number: usize, batch: &Batch) -> Option<Standstill<'_>> {
+        let still = self.of(number).filter(|still| {
+            still.count == batch.placements.len() && batch.poses.iter().all(Option::is_none)
+        })?;
+        Some(Standstill {
+            still,
+            copies: &self.copies,
         })
     }
 
@@ -199,17 +265,27 @@ fn interleave(number: u32) -> u64 {
 }
 
 impl Group {
-    fn shown(&self, model: &GpuModel, reach: f32, view: &View, night: bool) -> Shown {
+    /// A sphere around all of them relative to the camera. `reach` is that of the model.
+    fn sphere(&self, reach: f32, view: &View) -> (glam::Vec3, f32) {
         let centre = (self.centre - view.eye).as_vec3();
-        let around = self.radius + reach * self.stretch + SLACK;
+        (centre, self.radius + reach * self.stretch + SLACK)
+    }
+
+    fn shown(&self, model: &GpuModel, reach: f32, view: &View, night: bool) -> Shown {
+        let (centre, around) = self.sphere(reach, view);
         if !view.sees(centre, around) {
             return Shown::Not;
         }
+        self.shown_at(model, view, night, centre.dot(view.ahead))
+    }
+
+    /// How they show if their middle is this deep in the picture.
+    fn shown_at(&self, model: &GpuModel, view: &View, night: bool, middle: f32) -> Shown {
         let (mut alike, mut apart) = (0, false);
         for (number, draw) in model.draws.iter().enumerate() {
             let depths = |point: glam::Vec3| {
                 let spare = self.radius + point.length() * self.stretch + SLACK;
-                [-spare, spare].map(|spare| centre.dot(view.ahead) + spare)
+                [-spare, spare].map(|spare| middle + spare)
             };
             match model.shows_between(draw, view, night, depths) {
                 Some(true) => alike |= 1 << number,
@@ -260,12 +336,8 @@ impl<'a> Standing<'a> {
         night: bool,
     ) {
         for (number, batch) in batches.iter().enumerate() {
-            let still = stills.and_then(|stills| stills.of(number));
-            // Poses move, hide or fade copies, which these cannot.
-            let rests = |still: &&Still| {
-                still.count == batch.placements.len() && batch.poses.iter().all(Option::is_none)
-            };
-            let Some(still) = still.filter(rests) else {
+            let still = stills.and_then(|stills| stills.standing(number, batch));
+            let Some(Standstill { still, .. }) = still else {
                 self.apart.push((number, 0..batch.placements.len()));
                 continue;
             };

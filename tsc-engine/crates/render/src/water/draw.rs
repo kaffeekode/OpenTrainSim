@@ -42,7 +42,7 @@ struct Pictures {
 fn source(samples: u32) -> String {
     let source = concat!(include_str!("../frame.wgsl"), include_str!("../water.wgsl"));
     if samples > 1 {
-        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+        source.replace("texture_depth_2d;", "texture_depth_multisampled_2d;")
     } else {
         source.to_owned()
     }

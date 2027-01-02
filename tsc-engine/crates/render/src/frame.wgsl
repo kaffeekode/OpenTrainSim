@@ -34,6 +34,22 @@ struct Frame {
     cloud_shadow: array<vec4f, 2>,
     lamps: array<Lamp, 256>,
     shades: array<Shade, 64>,
+    shadows: Shadows,
+}
+
+// The maps of what the sun or the moon reaches: see `shadow.rs`.
+struct Shadows {
+    // Across the maps, up them, and towards the light.
+    axes: array<vec4f, 3>,
+    // For each map its middle relative to the camera, one over half its side, and metres across a pixel.
+    parts: array<vec4f, 5>,
+    // How far towards the light the least depth is, and one over the metres from there to the most.
+    above: f32,
+    depth_scale: f32,
+    // How many maps there are.
+    count: u32,
+    // 1 to look at 3 by 3 places of a map.
+    soft: u32,
 }
 
 // A box that daylight does not get into: see `shade.rs`.
@@ -68,6 +84,10 @@ struct Lamp {
 // How much of the sun's light the clouds let through. Group 0 of `clouds.rs` has an empty one.
 @group(0) @binding(5) var cloud_shadow_map: texture_2d<f32>;
 
+// The nearest depth in each part of the view from the sun. Group 0 of what draws them has an empty one.
+@group(0) @binding(6) var shadow_maps: texture_depth_2d_array;
+@group(0) @binding(7) var shadow_sampler: sampler_comparison;
+
 // Set for surfaces that are added to the picture.
 override FOG_TO_BLACK: bool = false;
 // Set for solid surfaces if ambient occlusion is on: their alpha is then `ambient_share`.
@@ -92,7 +112,7 @@ fn sunlight(normal: vec3f) -> f32 {
 
 // What the clouds leave of the sun's light at a place relative to the camera. Towards the edge of the
 // picture their shadows fade.
-fn sun_left(position: vec3f) -> f32 {
+fn cloud_light(position: vec3f) -> f32 {
     let place = vec4f(position, 1.0);
     let at = vec2f(dot(frame.cloud_shadow[0], place), dot(frame.cloud_shadow[1], place));
     let out = saturate(2.0 * abs(2.0 * at - 1.0) - 1.0);
@@ -101,6 +121,85 @@ fn sun_left(position: vec3f) -> f32 {
         return 1.0;
     }
     return max(textureSampleLevel(cloud_shadow_map, texture_sampler, at, 0.0).r, edge);
+}
+
+// How much of the light one of the maps lets through to a place in it, 0 to 1 from the left and the top.
+fn map_light(part: u32, at: vec2f, depth: f32) -> f32 {
+    if frame.shadows.soft == 0u {
+        return textureSampleCompareLevel(shadow_maps, shadow_sampler, at, part, depth);
+    }
+    // The mean of 3 by 3 places a pixel apart, each smoothed over the four pixels around it. Those
+    // are 4 by 4 pixels with the weights 1 - f, 1, 1 and f each way. The sampler gives any two
+    // neighbours at once, mixed by where between them it looks, so four looks are enough.
+    let size = vec2f(textureDimensions(shadow_maps));
+    let pixel = at * size - 0.5;
+    let first = floor(pixel);
+    let f = pixel - first;
+    let low_weight = 2.0 - f;
+    let high_weight = 1.0 + f;
+    let low = (first - 0.5 + 1.0 / low_weight) / size;
+    let high = (first + 1.5 + f / high_weight) / size;
+    let sum = low_weight.x * low_weight.y
+            * textureSampleCompareLevel(shadow_maps, shadow_sampler, low, part, depth)
+        + high_weight.x * low_weight.y
+            * textureSampleCompareLevel(shadow_maps, shadow_sampler, vec2f(high.x, low.y), part, depth)
+        + low_weight.x * high_weight.y
+            * textureSampleCompareLevel(shadow_maps, shadow_sampler, vec2f(low.x, high.y), part, depth)
+        + high_weight.x * high_weight.y
+            * textureSampleCompareLevel(shadow_maps, shadow_sampler, high, part, depth);
+    return sum / 9.0;
+}
+
+// ASSUMPTION(Q169): the share of a map at its edge in which the next one takes over. Past the last one nothing is in
+// shadow.
+const SHADOW_BLEND = 0.1;
+
+// What everything in the way leaves of the sun's light. `position` is relative to the camera.
+fn shadow_light(position: vec3f, normal: vec3f) -> f32 {
+    let axes = frame.shadows.axes;
+    let facing = dot(normal, axes[2].xyz);
+    // How many pixels away the map is looked at, which on a slope is a step up or down it.
+    let reach = select(1.0, 2.5, frame.shadows.soft != 0u) * sqrt(saturate(1.0 - facing * facing));
+    let edge = 1.0 - 8.0 / f32(textureDimensions(shadow_maps).x);
+    var light = 0.0;
+    var left = 1.0;
+    for (var number = 0u; number < frame.shadows.count && left > 0.0; number++) {
+        let part = frame.shadows.parts[number];
+        let off = (vec2f(dot(axes[0].xyz, position), dot(axes[1].xyz, position)) - part.xy) * part.z;
+        let share = saturate((edge - max(abs(off.x), abs(off.y))) / SHADOW_BLEND);
+        if share <= 0.0 {
+            continue;
+        }
+        // Moved off the surface, or it would throw a shadow on itself.
+        let place = position + (normal * reach + axes[2].xyz * 0.5) * part.w;
+        let across = vec2f(dot(axes[0].xyz, place), dot(axes[1].xyz, place)) - part.xy;
+        let at = vec2f(0.5, -0.5) * across * part.z + 0.5;
+        let depth = (frame.shadows.above - dot(axes[2].xyz, place)) * frame.shadows.depth_scale;
+        light += left * share * map_light(number, at, depth);
+        left *= 1.0 - share;
+    }
+    return light + left;
+}
+
+// What is left of the sun's light at a place relative to the camera.
+fn sun_left(position: vec3f, normal: vec3f) -> f32 {
+    if frame.shadows.count == 0u {
+        return cloud_light(position);
+    }
+    let light = shadow_light(position, normal);
+    if light <= 0.0 {
+        return 0.0;
+    }
+    return light * cloud_light(position);
+}
+
+// How brightly the sun lights a surface: nothing is looked up for one that faces away.
+fn sun_on(position: vec3f, normal: vec3f) -> f32 {
+    let facing = sunlight(normal);
+    if facing <= 0.0 {
+        return 0.0;
+    }
+    return facing * sun_left(position, normal);
 }
 
 // The game's "global light colour": the ambient light plus the lights in use, divided by 1.33 times
@@ -223,7 +322,7 @@ fn shaded(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f, glass: bool
 
 // `openness` is how much of the ambient light gets there. `position` is relative to the camera.
 fn daylight(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f) -> vec3f {
-    let sun = sunlight(normal) * sun_left(position) * frame.sun_colour;
+    let sun = sun_on(position, normal) * frame.sun_colour;
     ambient_part = albedo * openness * frame.ambient;
     return albedo * (openness * frame.ambient + sun);
 }

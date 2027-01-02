@@ -194,6 +194,7 @@ impl Content {
                     model,
                     placements: &placements,
                     poses: &poses,
+                    casts: true,
                 }];
                 let scene = Scene {
                     batches: &batches,

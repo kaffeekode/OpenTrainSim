@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use render::{AmbientOcclusion, Antialiasing, Camera, Renderer, most_samples};
+use render::{AmbientOcclusion, Antialiasing, Camera, Renderer, ShadowLevel, most_samples};
 use winit::keyboard::KeyCode;
 
 use crate::args::Args;
@@ -39,6 +39,8 @@ pub fn open(args: &Args) -> Result<Opened> {
     if let Some(level) = args.ambient_occlusion {
         renderer.set_ambient_occlusion(AmbientOcclusion::of_level(level));
     }
+    let shadows = args.shadows.unwrap_or(ShadowLevel::DEFAULT_LEVEL);
+    renderer.set_shadows(ShadowLevel::of_level(shadows));
     if let Some(pixels) = args.textures {
         renderer.uploader().set_largest_texture(pixels);
     }

@@ -137,7 +137,7 @@ impl Flares {
 fn source(multisampled: bool) -> String {
     let source = concat!(include_str!("../frame.wgsl"), include_str!("../flare.wgsl"));
     if multisampled {
-        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+        source.replace("texture_depth_2d;", "texture_depth_multisampled_2d;")
     } else {
         source.to_owned()
     }

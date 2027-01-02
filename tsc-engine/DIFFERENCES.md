@@ -178,6 +178,15 @@ Asked for by the user: 2026-12-31. Status: implemented in `viewer::target_sign::
 - **Engine:** the modern HUD has a card with the job, the name and the distance on a stem. It is always as large, and a chevron
   shows the way to a place out of view, or under the task list.
 
+## D07 Plants that turn to the camera throw shadows
+
+Asked for by the user: 2027-01-01. Status: implemented in `render::model::cast`.
+
+- **Original:** the shaders of flora that faces the camera have no technique for the shadow maps, so it throws none. See rule
+  54 of `../tsc-spec/specs/environment.md`.
+- **Engine:** it is drawn into the maps facing the light, and as far behind itself as it is wide, or half of it would be in its own
+  shadow. So the shadow begins a little away from the trunk.
+
 ## Signals have settled before a drive begins
 
 - **Original:** not looked up.

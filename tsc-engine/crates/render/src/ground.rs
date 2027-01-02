@@ -12,7 +12,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use crate::camera::View;
 use crate::levels::Params;
-use crate::renderer::{Form, Renderer, Target, layout};
+use crate::renderer::{self, Form, Renderer, Target, layout};
 use crate::texture;
 
 pub use cut::GroundCut;
@@ -85,8 +85,37 @@ pub struct Ground {
     levels: Vec<(wgpu::Buffer, u32)>,
     /// What the camera sees, and its image in water.
     looks: [Look; 2],
+    /// Where the tiles are that throw shadows.
+    cast_origins: wgpu::Buffer,
     /// What the ground fades to beyond the widest level.
     distant: [f32; 3],
+}
+
+/// The tiles of a frame that throw shadows: the sphere around each, relative to the camera.
+pub(crate) struct PlacedGround<'a> {
+    ground: &'a Ground,
+    tiles: Vec<(Vec3, f32, &'a GroundTile)>,
+    eye: DVec3,
+}
+
+impl PlacedGround<'_> {
+    /// Draws those that a shadow map `sees`, with the pipeline of [`cast_pipeline`] and its groups
+    /// set.
+    pub fn cast(&self, pass: &mut wgpu::RenderPass, sees: impl Fn(Vec3, f32) -> bool) {
+        pass.set_vertex_buffer(1, self.ground.cast_origins.slice(..));
+        for (index, (centre, radius, tile)) in (0..).zip(&self.tiles) {
+            if sees(*centre, *radius) {
+                // As fine as it is seen, or a coarser slope would darken a finer one.
+                tile.draw(
+                    &self.ground.levels,
+                    pass,
+                    self.eye,
+                    centre.length() - radius,
+                    index,
+                );
+            }
+        }
+    }
 }
 
 /// What differs between the ground and its image in water, which are drawn in the same frame.
@@ -194,6 +223,11 @@ impl Ground {
             tile_layout,
             levels,
             looks,
+            cast_origins: buffer(
+                "ground origins",
+                Self::MOST_TILES * size_of::<Vec3>(),
+                wgpu::BufferUsages::VERTEX,
+            ),
             distant: [0.5; 3],
         }
     }
@@ -217,6 +251,32 @@ impl Ground {
     /// `DistantTerrainColour`, or the winter one.
     pub fn set_distant(&mut self, colour: [f32; 3]) {
         self.distant = colour;
+    }
+
+    /// Puts the tiles where they throw shadows from.
+    pub(crate) fn place<'a>(
+        &'a self,
+        renderer: &Renderer,
+        view: &View,
+        tiles: &[&'a GroundTile],
+    ) -> PlacedGround<'a> {
+        let tiles: Vec<_> = tiles
+            .iter()
+            .take(Self::MOST_TILES)
+            .map(|&tile| {
+                let (centre, radius) = tile.bounds(view.eye);
+                (centre, radius, tile)
+            })
+            .collect();
+        let origins = tiles.iter().map(|(.., tile)| tile.corner - view.eye);
+        let origins: Vec<Vec3> = origins.map(|origin| origin.as_vec3()).collect();
+        let bytes = bytemuck::cast_slice(&origins);
+        renderer.queue().write_buffer(&self.cast_origins, 0, bytes);
+        PlacedGround {
+            ground: self,
+            tiles,
+            eye: view.eye,
+        }
     }
 
     /// Draws the tiles that can be seen. The frame's bind group has to be set already.
@@ -267,13 +327,8 @@ impl Ground {
         pass.set_bind_group(1, &look.palette, &[]);
         pass.set_vertex_buffer(1, look.origins.slice(..));
         for (index, (distance, tile)) in (0..).zip(visible) {
-            // The first vertices of one with holes are those it has without.
-            let levels = tile.cut_levels(view.eye).unwrap_or(&self.levels);
-            let (indices, count) = &levels[level(distance)];
             pass.set_bind_group(2, &tile.bind_group, &[]);
-            pass.set_vertex_buffer(0, tile.vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, index..index + 1);
+            tile.draw(&self.levels, pass, view.eye, distance, index);
         }
     }
 }
@@ -296,6 +351,24 @@ pub struct GroundTile {
 }
 
 impl GroundTile {
+    /// Draws its triangles with the origin of this `index`, as fine as for this `distance`. `whole` are those
+    /// of every level for a tile without holes.
+    fn draw(
+        &self,
+        whole: &[(wgpu::Buffer, u32)],
+        pass: &mut wgpu::RenderPass,
+        eye: DVec3,
+        distance: f32,
+        index: u32,
+    ) {
+        // The first vertices of one with holes are those it has without.
+        let levels = self.cut_levels(eye).map_or(whole, Vec::as_slice);
+        let (indices, count) = &levels[level(distance)];
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..*count, 0, index..index + 1);
+    }
+
     /// The triangles with the holes left out, if any of those is near enough.
     fn cut_levels(&self, eye: DVec3) -> Option<&Vec<(wgpu::Buffer, u32)>> {
         let (bounds, levels) = self.cut.as_ref()?;
@@ -383,14 +456,52 @@ fn indices(step: usize) -> Vec<u32> {
     indices
 }
 
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32, 1 => Uint16x2, 2 => Snorm16x2];
+const ORIGIN_ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![3 => Float32x3];
+
+/// How a tile's vertices and the origins are laid out.
+fn buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+    let layout = |stride: usize, step_mode, attributes| wgpu::VertexBufferLayout {
+        array_stride: stride as u64,
+        step_mode,
+        attributes,
+    };
+    let vertex = wgpu::VertexStepMode::Vertex;
+    let instance = wgpu::VertexStepMode::Instance;
+    [
+        Some(layout(size_of::<Vertex>(), vertex, &VERTEX_ATTRIBUTES)),
+        Some(layout(size_of::<Vec3>(), instance, &ORIGIN_ATTRIBUTES)),
+    ]
+}
+
+/// What draws the ground into the shadow maps.
+pub(crate) fn cast_pipeline(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let source = concat!(include_str!("frame.wgsl"), include_str!("ground.wgsl"));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ground shadow"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    renderer::cast_pipeline(
+        device,
+        "ground shadow",
+        &shader,
+        [Some("cast_ground"), None],
+        &[],
+        &[Some(frame_layout)],
+        &buffers(),
+    )
+}
+
 fn pipeline(
     renderer: &Renderer,
     layouts: [&wgpu::BindGroupLayout; 2],
     fragment: &str,
     form: Form,
 ) -> wgpu::RenderPipeline {
-    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint16x2, 2 => Snorm16x2];
-    let instance_attributes = wgpu::vertex_attr_array![3 => Float32x3];
     renderer.create_pipeline(&Target {
         label: "ground",
         shader: concat!(include_str!("frame.wgsl"), include_str!("ground.wgsl")),
@@ -398,18 +509,7 @@ fn pipeline(
         fragment,
         form,
         layouts: &layouts,
-        buffers: &[
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &vertex_attributes,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vec3>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &instance_attributes,
-            }),
-        ],
+        buffers: &buffers(),
     })
 }
 

@@ -131,12 +131,7 @@ fn vertex_mesh(in: VertexIn) -> VertexOut {
 }
 
 // As the original's `SkinDiffuse.fx`: each bone moves the corner by its share.
-@vertex
-fn vertex_skinned(
-    in: VertexIn,
-    @location(13) weights: vec4f,
-    @location(14) held_by: vec4u,
-) -> VertexOut {
+fn held(in: VertexIn, weights: vec4f, held_by: vec4u) -> VertexIn {
     let first_bone = in.extra;
     let matrix = bones[first_bone + held_by.x] * weights.x
         + bones[first_bone + held_by.y] * weights.y
@@ -147,6 +142,16 @@ fn vertex_skinned(
     moved.axis_y = matrix[1].xyz;
     moved.axis_z = matrix[2].xyz;
     moved.origin = matrix[3].xyz;
+    return moved;
+}
+
+@vertex
+fn vertex_skinned(
+    in: VertexIn,
+    @location(13) weights: vec4f,
+    @location(14) held_by: vec4u,
+) -> VertexOut {
+    let moved = held(in, weights, held_by);
     return place(moved, own_position(moved), in.normal);
 }
 
@@ -260,13 +265,19 @@ fn highlight(view: vec3f, normal: vec3f) -> f32 {
 
 fn glossy(texel: vec4f, normal: vec3f, position: vec3f, lamps: vec2u) -> vec3f {
     let view = normalize(position);
-    var colour = daylight(texel.rgb, normal, 1.0, position) + texel.rgb * fill_light(normal);
+    let facing = sunlight(normal);
+    var sun = vec3f(0.0);
+    if facing > 0.0 {
+        sun = sun_left(position, normal) * frame.sun_colour;
+    }
+    ambient_part = texel.rgb * frame.ambient;
+    var colour = texel.rgb * (frame.ambient + facing * sun + fill_light(normal));
     var lamplit = texel.rgb * lamplight(position, normal, lamps);
     if material.specular_exponent > 0.0 {
         // No highlight on the side facing away from the sun.
         // ASSUMPTION(Q144): the back fill and the light from below give none.
         colour += mix(1.0, texel.a, material.highlight_mask) * highlight(view, normal)
-            * saturate(16.0 * sunlight(normal)) * sun_left(position) * frame.sun_colour;
+            * saturate(16.0 * facing) * sun;
         lamplit += mix(1.0, texel.a, material.highlight_mask) * material.specular_power
             * lampshine(position, normal, view, material.specular_exponent, lamps);
     }
@@ -388,7 +399,7 @@ fn fragment_glass(in: VertexOut) -> @location(0) vec4f {
     let normal = normalize(in.normal);
     let view = normalize(in.position);
     let light = frame.ambient
-        + (sunlight(normal) + highlight(view, normal)) * sun_left(in.position) * frame.sun_colour
+        + (sunlight(normal) + highlight(view, normal)) * sun_left(in.position, normal) * frame.sun_colour
         + fill_light(normal);
     // Seen at a shallow angle, glass reflects more and lets less through.
     let mirror = 0.3 + 0.4 * pow(1.0 - abs(dot(view, normal)), 5.0);
@@ -404,7 +415,7 @@ const BEND = 0.3;
 fn glass_colour(in: VertexOut, colour: vec3f) -> vec3f {
     // The sun's colour counts twice. No lamp reaches it, nor fog.
     let normal = normalize(in.normal);
-    let sun = sunlight(normal) * sun_left(in.position) * frame.sun_colour * frame.sun_colour;
+    let sun = sun_on(in.position, normal) * frame.sun_colour * frame.sun_colour;
     let lit = colour * (sun + fill_light(normal) + frame.ambient);
     return shaded(lit, colour, normal, in.position, true);
 }
@@ -581,4 +592,50 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     }
     ambient_part = current.rgb * share;
     return vec4f(fogged(current.rgb, in.position), alpha_out(in, current.a));
+}
+
+// For the sun's shadow maps, where the camera's right and up are those of the map.
+
+// How shadows are cut out: 1 by the material's own test, 2 where the alpha is over a half.
+override CAST_TEST: u32 = 1;
+
+struct CastOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+}
+
+fn into_map(in: VertexIn, position: vec3f) -> CastOut {
+    return CastOut(frame.view_projection * vec4f(position, 1.0), in.uv0);
+}
+
+@vertex
+fn cast_mesh(in: VertexIn) -> CastOut {
+    return into_map(in, own_position(in));
+}
+
+@vertex
+fn cast_skinned(
+    in: VertexIn,
+    @location(13) weights: vec4f,
+    @location(14) held_by: vec4u,
+) -> CastOut {
+    return into_map(in, own_position(held(in, weights, held_by)));
+}
+
+// What always faces the camera faces the light here.
+@vertex
+fn cast_facing(in: VertexIn) -> CastOut {
+    let offset = in.uv1.x * frame.camera_right + in.uv1.y * frame.camera_up;
+    // As far away from the light as it is wide. What faces the camera reaches no further behind, and
+    // would be half in the shadow of itself otherwise.
+    let away = -length(in.uv1) * cross(frame.camera_right, frame.camera_up);
+    return into_map(in, own_position(in) + offset + away);
+}
+
+@fragment
+fn fragment_cast(in: CastOut) {
+    let alpha = textureSample(first_map, texture_sampler, in.uv).a;
+    if alpha <= select(material.alpha_test, 0.5, CAST_TEST == 2u) {
+        discard;
+    }
 }

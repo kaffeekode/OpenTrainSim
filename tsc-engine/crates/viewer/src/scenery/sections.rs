@@ -122,6 +122,7 @@ impl Loader {
             surfaces: Arc::new(PickMesh::new(model)),
             // Track, road and lofts are hit whatever their blueprints say.
             pickable: true,
+            casts: true,
             to_object: Mat4::IDENTITY,
             palettes: [Some(0); 2],
             animation: None,

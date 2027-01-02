@@ -29,6 +29,8 @@
 - Light without Deferred Mode (rule 8, `--forward-lighting` only, not on the settings page): the near ground still takes
   one light (the original's slot count was not traced); highlights, cloud layers and headlight glare as in deferred mode
   (not specified). Not compared with the running game
+- Shadows of the sun (`environment.md` rules 49 to 55): not compared with the running game. Open: Q166 to Q169; the time on an
+  integrated GPU; they end at 750 m at most; water, smoke and rain take none; grass takes them but throws none
 - Lights (`lights.md`): matches the original's falloff, half-angles, night flag, glare, specular and `AnimTexture` (IDA-confirmed). Missing: projected textures (`ProjectedTexture`, scenery
   `ProjectedLight`), shadows, graphics option 37 (glare on or off), the lights of road vehicles and of cars not in the driven
   train's scripts' reach (they stay off until a script activates them), a cap of 256 lamps per frame (the original has none)
@@ -45,7 +47,7 @@
   route has them to test with; beyond 1.45 km the ground fades to `DistantTerrainColour`. The quality options (512-texel levels, 2 detail levels) are not offered;
   forward-lit `ModT1Detail` (detail added after lighting) is not used. Look at the ballast and grass close up by hand.
 - Planted areas and grass (asset-blocks.md, terrain.md "Flora"): not seen with real data, as no installed route has either. The
-  option `DetailProceduralFlora` is not offered, and trees cast no shadows
+  option `DetailProceduralFlora` is not offered
 - Route map (`../tsc-spec/specs/route-map.md`): no joystick axes or pad shortcuts (the spec has no rule for them and the
   engine reads no such device). Arial and Verdana are the built-in Liberation Sans. Momentum after a drag is worked out
   in 60ths of a second, so it is the same at any frame rate; the original moves the map its speed each frame (spec 14),

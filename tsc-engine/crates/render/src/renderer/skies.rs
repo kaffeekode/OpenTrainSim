@@ -53,6 +53,7 @@ impl Skies {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let (no_maps, compare) = shadows::no_shadows(device);
         let sun_group = frame_bind_group(
             device,
             frame_layout,
@@ -60,6 +61,7 @@ impl Skies {
             &sampler,
             [&texture::solid_cube(device, queue, [0; 4]), &nothing.0],
             [&lamp_list_buffer(device, 4), &bone_buffer(device, 1)],
+            (&no_maps, &compare),
         );
         Self {
             clouds: CloudPipelines::new(device, queue, frame_layout, &pipelines.open),

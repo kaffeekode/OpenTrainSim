@@ -124,6 +124,12 @@ impl View {
         across(0, width).max(across(1, height))
     }
 
+    /// How far a corner of the picture is from its middle, one metre ahead.
+    pub fn corner(&self) -> f32 {
+        let half = |row| self.matrix.row(row).truncate().length().recip();
+        half(0).hypot(half(1))
+    }
+
     /// Whether any part of a sphere may be in view. `centre` is relative to the camera.
     pub fn sees(&self, centre: Vec3, radius: f32) -> bool {
         self.sides.iter().all(|side| side.dot(centre) >= -radius)
