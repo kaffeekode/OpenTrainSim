@@ -223,7 +223,7 @@ fn a_passing_train_is_told_twice_over() {
     );
     assert!(signals.take_outputs().contains(&Output::Consist {
         message: 15,
-        argument: "hello".to_owned()
+        argument: b"hello".to_vec()
     }));
 }
 

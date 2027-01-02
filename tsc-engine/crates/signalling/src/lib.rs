@@ -113,7 +113,7 @@ pub struct Restrictive {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
     /// `SendConsistMessage` to the player's train, which the signal is handling.
-    Consist { message: i32, argument: String },
+    Consist { message: i32, argument: Vec<u8> },
 }
 
 /// A train as the signals are told of it.
@@ -432,7 +432,7 @@ impl Signalling {
                 continue;
             }
             let head = LinkId { signal, link: 0 };
-            calls::deliver(&mut self.lua, &self.shared, head, 0, "", 1);
+            calls::deliver(&mut self.lua, &self.shared, head, 0, b"", 1);
         }
         for (number, train) in trains.iter().enumerate() {
             self.tell_blocks(number, train, 1, false, 1);
@@ -558,7 +558,7 @@ impl Signalling {
                 .collect()
         };
         for id in told {
-            calls::deliver(&mut self.lua, &self.shared, id, 2, moving, 1);
+            calls::deliver(&mut self.lua, &self.shared, id, 2, moving.as_bytes(), 1);
         }
     }
 
@@ -601,7 +601,7 @@ impl Signalling {
                 told
             };
             for (id, under) in told {
-                let argument = if under { "DoNotForward" } else { "" };
+                let argument: &[u8] = if under { b"DoNotForward" } else { b"" };
                 calls::deliver(
                     &mut self.lua,
                     &self.shared,

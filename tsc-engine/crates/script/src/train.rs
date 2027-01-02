@@ -51,7 +51,7 @@ pub(crate) fn send(
     log: &RefCell<Vec<String>>,
     from: Vehicle,
     id: i32,
-    text: &str,
+    text: &[u8],
     direction: i32,
 ) -> bool {
     let (receivers, args) = {
@@ -83,7 +83,7 @@ pub(crate) fn send(
             .collect();
         let args = vec![
             Value::Num(id as f32),
-            Value::str(text),
+            Value::bytes(text),
             Value::Num(heard as f32),
         ];
         (receivers, args)

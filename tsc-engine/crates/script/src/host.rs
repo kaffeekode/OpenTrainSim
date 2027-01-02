@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 
 use lua::{Lua, Value};
 
-use crate::args::{aligned, b, flag, int, text};
+use crate::args::{aligned, b, bytes, flag, int, text};
 use crate::object::{Callback, Event, ObjectRef};
 use crate::scenario::ScenarioRef;
 use crate::train::{self, Train};
@@ -630,7 +630,7 @@ fn call(ctx: &Ctx, a: Vec<Value>) -> lua::LResult<Vec<Value>> {
             &ctx.log,
             owner_key(owner),
             id,
-            &text(&args, 1).unwrap_or_default(),
+            &bytes(&args, 1).unwrap_or_default(),
             int(&args, 2).unwrap_or(0),
         );
         // 1 or 0, as `GetIsPlayer` pushes (a capture shows the number 1).

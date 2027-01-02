@@ -831,10 +831,10 @@ impl Drive {
     /// A signal's `SendConsistMessage`. The game reads the number: 15 is for the scripts'
     /// `OnCustomSignalMessage`, 11 the built-in AWS; the others are its own safety systems
     /// (spec: `signalling.md`).
-    pub fn signal_message(&mut self, message: i32, argument: &str) {
+    pub fn signal_message(&mut self, message: i32, argument: &[u8]) {
         match message {
             15 => {
-                let heard = Callback::new("OnCustomSignalMessage", vec![Value::str(argument)]);
+                let heard = Callback::new("OnCustomSignalMessage", vec![Value::bytes(argument)]);
                 for unit in &self.fleet {
                     if unit.object.borrow().state.is_engine {
                         let object: script::ObjectRef = unit.object.clone();
@@ -854,7 +854,7 @@ impl Drive {
                 }
                 controls.set_value("AWS", 0.0);
                 controls.set_value("AWSReset", 0.0);
-                if argument == "clear" {
+                if argument == b"clear" {
                     if let Some(value) = controls.value("AWSClearCount") {
                         controls.set_value("AWSClearCount", value + 1.0);
                     }
@@ -867,7 +867,7 @@ impl Drive {
             // TPWS (`cEngine::vf11`): these two arguments brake in emergency, above the simplest
             // level (`GameplayControlMethod` over 0).
             12 if controls::Difficulty::Intermediate.usable_at(LEVEL)
-                && matches!(argument, "blocked" | "overspeed2") =>
+                && matches!(argument, b"blocked" | b"overspeed2") =>
             {
                 self.conduct.cause = Cause::Safety;
                 self.controls_mut().set_value("EmergencyBrake", 1.0);

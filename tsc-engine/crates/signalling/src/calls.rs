@@ -14,12 +14,12 @@ pub(crate) fn deliver(
     shared: &Shared,
     to: LinkId,
     message: i32,
-    argument: &str,
+    argument: &[u8],
     direction: i32,
 ) {
     let args = vec![
         number(message as f32),
-        Value::str(argument),
+        Value::bytes(argument),
         number(direction as f32),
         number(to.link as f32),
     ];
@@ -78,6 +78,15 @@ fn text(args: &[Value], at: usize) -> String {
     }
 }
 
+/// The argument of a message as the bytes the script made it of. Scripts put numbers into single
+/// bytes with `string.char`, and those over 127 are no UTF-8.
+fn bytes(args: &[Value], at: usize) -> Vec<u8> {
+    match args.get(at) {
+        Some(Value::Str(value)) => value.to_vec(),
+        _ => text(args, at).into_bytes(),
+    }
+}
+
 /// Flags are written as 0 and 1 as often as false and true.
 fn flag(args: &[Value], at: usize) -> bool {
     match args.get(at) {
@@ -130,7 +139,7 @@ fn call(lua: &mut Lua, shared: &Shared, args: &[Value]) -> LResult<Vec<Value>> {
             return scenario.syscall("", function, &[]).unwrap_or(Ok(vec![]));
         }
         "SendConsistMessage" => {
-            let (message, argument) = (int(args, 0), text(args, 1));
+            let (message, argument) = (int(args, 0), bytes(args, 1));
             // Only while the signal is handling a train is there one to send to.
             let handled = shared.data.borrow().handled;
             if handled.is_some_and(|train| train.player)
@@ -182,7 +191,7 @@ fn from_top(args: &[Value], count: Option<usize>) -> Vec<Value> {
 /// `SendSignalMessage(message, argument, direction, link, index)`: whether a signal link was
 /// found, and whether the track ran out. The receiver has run when this returns.
 fn send(lua: &mut Lua, shared: &Shared, me: usize, args: &[Value]) -> Vec<Value> {
-    let (message, argument) = (int(args, 0), text(args, 1));
+    let (message, argument) = (int(args, 0), bytes(args, 1));
     let (direction, link, index) = (int(args, 2), int(args, 3), int(args, 4));
     let (found, ran_out) = {
         let data = shared.data.borrow();

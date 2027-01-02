@@ -195,3 +195,24 @@ fn a_question_passes_a_line_of_any_length() {
     assert_eq!(signals.take_log(), Vec::<String>::new());
     assert_eq!(shown(&signals, 0, "answer"), "500");
 }
+
+/// A number put into one byte with `string.char` arrives as it was sent, over 127 too.
+#[test]
+fn a_message_keeps_its_bytes() {
+    let mut signals = line(
+        2,
+        r#"
+        function OnSignalMessage(message, argument)
+            first, second = string.byte(argument, 1, 2)
+            Call("Set2DMapSignalState", first + second)
+        end
+        "#,
+    );
+    tell(
+        &mut signals,
+        0,
+        "Call('SendSignalMessage', 20, table.concat({ string.char(130), string.char(200) }), 1, 1, 0)",
+    );
+    assert_eq!(shown(&signals, 1, "first"), "130");
+    assert_eq!(shown(&signals, 1, "second"), "200");
+}

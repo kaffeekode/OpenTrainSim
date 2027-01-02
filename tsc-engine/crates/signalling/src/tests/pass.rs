@@ -89,7 +89,7 @@ fn ask(signals: &mut Signalling, from: TrackFollower) -> Option<Permission> {
 fn with_permission_the_grids_of_that_signal_do_not_brake() {
     let told = [Output::Consist {
         message: 12,
-        argument: "blocked".to_owned(),
+        argument: b"blocked".to_vec(),
     }];
     let mut signals = guarded(12);
     assert_eq!(over_the_grid(&mut signals, 0), told);

@@ -88,7 +88,7 @@ impl Signalling {
             left: HOLDS,
         });
         let head = LinkId { signal, link: 0 };
-        calls::deliver(&mut self.lua, &self.shared, head, 4, "", 1);
+        calls::deliver(&mut self.lua, &self.shared, head, 4, b"", 1);
         Some(Permission::Approved)
     }
 

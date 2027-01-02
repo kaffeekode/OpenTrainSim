@@ -157,6 +157,14 @@ pub fn int(a: &[Value], i: usize) -> Option<i32> {
     num(a, i).map(|n| n as i32)
 }
 
+/// A string argument as the bytes it is made of, which need not be UTF-8.
+pub fn bytes(a: &[Value], i: usize) -> Option<Vec<u8>> {
+    match a.get(i)? {
+        Value::Str(s) => Some(s.to_vec()),
+        _ => text(a, i).map(String::into_bytes),
+    }
+}
+
 pub fn text(a: &[Value], i: usize) -> Option<String> {
     match a.get(i)? {
         Value::Str(s) => Some(String::from_utf8_lossy(s).into_owned()),
