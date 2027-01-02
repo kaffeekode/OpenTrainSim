@@ -180,7 +180,7 @@ Asked for by the user: 2026-12-31. Status: implemented in `viewer::target_sign::
 
 ## D07 Plants that turn to the camera throw shadows
 
-Chosen while making foliage throw shadows, not yet agreed. Status: implemented in `render::model::cast`.
+Agreed: 2027-01-02. Status: implemented in `render::model::cast`.
 
 - **Original:** the shaders of flora that faces the camera have no technique for the shadow maps, so it throws none. See rule
   54 of `../tsc-spec/specs/environment.md`.
