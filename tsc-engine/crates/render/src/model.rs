@@ -214,6 +214,21 @@ fn under_sorter(materials: usize, draws: &[Draw]) -> Vec<bool> {
     under
 }
 
+/// Whether a shader uses the diffuse texture's alpha as a mask for the highlight and reflection
+/// (the "· a" rows of `formats/shaders.md`), not as opacity. Such a texture may have no alpha
+/// above a cut-out's reference at all, and a cut-out would then remove the whole surface.
+fn alpha_is_a_mask(shader: &str) -> bool {
+    let shader = shader.to_ascii_lowercase();
+    [
+        "trainbumpspecmask",
+        "trainbumpspecenv",
+        "trainbumpenv",
+        "trainenv",
+    ]
+    .iter()
+    .any(|family| shader.starts_with(family))
+}
+
 /// `None` if the material is never visible. `named` are the game's named shaders, and `sorted`
 /// is whether the material is [under a Z sorter](under_sorter).
 fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Option<Style<'a>> {
@@ -224,7 +239,7 @@ fn style<'a>(material: &Material, named: &'a NamedShaders, sorted: bool) -> Opti
         blend: material.blend,
         depth_write: material.depth_write,
         two_sided: material.two_sided,
-        cut_out: material.alpha_test.is_some(),
+        cut_out: material.alpha_test.is_some() && !alpha_is_a_mask(&material.shader),
         mark: Mark::Ignore,
         pass: 0,
         forward: false,
@@ -1117,6 +1132,20 @@ mod tests {
         for shader in ["StencilShadow.fx", "TrainShadowOnly.fx", "Invisible"] {
             assert_eq!(drawn(shader), None, "{shader}");
         }
+    }
+
+    #[test]
+    fn a_cut_out_does_not_take_away_a_surface_whose_alpha_is_a_mask() {
+        let cut_out = |shader| {
+            let mut made = material(shader);
+            made.alpha_test = Some(127);
+            style(&made, &NONE, false).unwrap().key.cut_out
+        };
+        // A shell's texture with no alpha above the reference: its whole surface must stay.
+        assert!(!cut_out("TrainBumpSpecEnvMask.fx"));
+        assert!(!cut_out("trainenvmask.fx"));
+        assert!(cut_out("TrainBasicObjectDiffuse.fx"));
+        assert!(cut_out("Lit3DirSingle"));
     }
 
     #[test]
