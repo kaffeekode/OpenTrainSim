@@ -152,3 +152,23 @@ pub(in crate::renderer) fn casters<'a>(
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bones_are_found_behind_those_of_the_scene() {
+        let instance = |bone| Instance::new(&Mat4::IDENTITY, false, 0.0, bone, [0; 2]);
+        let (mut instances, mut bones) = (vec![instance(0)], vec![Mat4::IDENTITY; 3]);
+        let mut casters = Casters {
+            instances: vec![instance(0), instance(2)],
+            bones: vec![Mat4::ZERO; 4],
+            ..Default::default()
+        };
+        casters.append_to(&mut instances, &mut bones);
+        let first_bones: Vec<_> = instances.iter().map(|instance| instance.extra).collect();
+        assert_eq!(first_bones, [0, 3, 5]);
+        assert_eq!((bones.len(), bones[3]), (7, Mat4::ZERO));
+    }
+}
