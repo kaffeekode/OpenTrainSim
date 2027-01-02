@@ -12,7 +12,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use crate::camera::View;
 use crate::levels::Params;
-use crate::renderer::{Renderer, Target, layout};
+use crate::renderer::{Form, Renderer, Target, layout};
 use crate::texture;
 
 pub use cut::GroundCut;
@@ -75,8 +75,8 @@ struct Vertex {
 
 /// Ground that can be seen at one time, with everything it needs to be drawn.
 pub struct Ground {
-    /// For 1, 2, 4 and 8 samples, made when first drawn with.
-    pipelines: [OnceLock<wgpu::RenderPipeline>; 4],
+    /// For 1, 2, 4 and 8 samples, without and with ambient occlusion, made when first drawn with.
+    pipelines: [[OnceLock<wgpu::RenderPipeline>; 4]; 2],
     /// For its image in water.
     mirrored: OnceLock<wgpu::RenderPipeline>,
     palette_layout: wgpu::BindGroupLayout,
@@ -255,15 +255,15 @@ impl Ground {
         queue.write_buffer(&look.origins, 0, bytemuck::cast_slice(&origins));
         queue.write_buffer(&look.params, 0, bytemuck::bytes_of(&params));
 
-        let (made, fragment, samples) = if water.is_some() {
-            (&self.mirrored, "fragment_mirrored", 1)
+        let (made, fragment, form) = if water.is_some() {
+            (&self.mirrored, "fragment_mirrored", Form::default())
         } else {
-            let samples = renderer.samples();
-            let made = &self.pipelines[samples.ilog2() as usize];
-            (made, "fragment_ground", samples)
+            let form = renderer.form();
+            let made = &self.pipelines[usize::from(form.occluded)][form.samples.ilog2() as usize];
+            (made, "fragment_ground", form)
         };
         let layouts = [&self.palette_layout, &self.tile_layout];
-        pass.set_pipeline(made.get_or_init(|| pipeline(renderer, layouts, fragment, samples)));
+        pass.set_pipeline(made.get_or_init(|| pipeline(renderer, layouts, fragment, form)));
         pass.set_bind_group(1, &look.palette, &[]);
         pass.set_vertex_buffer(1, look.origins.slice(..));
         for (index, (distance, tile)) in (0..).zip(visible) {
@@ -387,7 +387,7 @@ fn pipeline(
     renderer: &Renderer,
     layouts: [&wgpu::BindGroupLayout; 2],
     fragment: &str,
-    samples: u32,
+    form: Form,
 ) -> wgpu::RenderPipeline {
     let vertex_attributes = wgpu::vertex_attr_array![0 => Float32, 1 => Uint16x2, 2 => Snorm16x2];
     let instance_attributes = wgpu::vertex_attr_array![3 => Float32x3];
@@ -396,7 +396,7 @@ fn pipeline(
         shader: concat!(include_str!("frame.wgsl"), include_str!("ground.wgsl")),
         vertex: "vertex_ground",
         fragment,
-        samples,
+        form,
         layouts: &layouts,
         buffers: &[
             Some(wgpu::VertexBufferLayout {

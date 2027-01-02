@@ -41,8 +41,8 @@ pub use overlay::{Font, Image, Overlay};
 pub use pick::PickMesh;
 pub use precipitation::{Drop, DropKind, DropLight, MAX_KINDS, Precipitation};
 pub use renderer::{
-    Antialiasing, Batch, Environment, Grove, Light, REQUIRED_FEATURES, Renderer, Scene, Stills,
-    Uploader, emptied, most_samples,
+    AmbientOcclusion, Antialiasing, Batch, Environment, Grove, Light, REQUIRED_FEATURES, Renderer,
+    Scene, Stills, Uploader, emptied, most_samples,
 };
 pub use shade::Shade;
 pub use sky::{Dome, OpenSky, OpenSkyArt, Sky, SkySprite, Star};

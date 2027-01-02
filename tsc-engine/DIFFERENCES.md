@@ -91,6 +91,16 @@ Agreed: 2026-12-24. The levels, FXAA and supersampling are the original's (`../t
   wires and the edges of models stay jagged. Ours works on everything, as the original's does with TSX off.
 - **SSAA and FXAA always work.** The original needs TSX for them.
 
+## Ambient occlusion
+Asked for: 2027-01-02, without the original's cost. Off at first, as in the original (`../tsc-spec/specs/ambient-occlusion.md`).
+
+- **Half the size, 8 samples, then smoothed.** The original takes 16 at full size and leaves them grainy. Radius, strength and
+  bias are the original's, but the radius ends at a tenth of the picture and nothing is done where it is under two pixels.
+- **From the depths alone.** There is no G-buffer, so normals are those of the triangles, without normal maps.
+- **The ambient part is taken away as a share.** Each solid surface leaves in the alpha how much of its colour is ambient
+  light, so all three colours lose alike, and lamplight stays. It multiplies with light maps, where the original takes
+  the larger of the two. Cut-out surfaces with MSAA on use one share for the whole picture.
+
 ## Thin things
 Agreed: 2026-12-24, against flicker. The original draws these as they are modelled, so they break up into dashes.
 

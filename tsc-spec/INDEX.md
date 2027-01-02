@@ -31,6 +31,7 @@ Keep "Open questions" short; details live in the spec file.
 | Lights (lamps, headlights, glare) | draft | specs/lights.md | Lamp falloff, cones, night flag, head/tail lights, glare and lens ghosts from IDA; not compared with a capture (Q94, Q113). |
 | Terrain drawing (ground textures) | draft | specs/terrain.md | Triangle diagonal? Detail and distant textures. |
 | Antialiasing (FXAA, MSAA, SSAA) | draft (static) | specs/antialiasing.md | Not checked against the running game. |
+| Ambient occlusion (SSAO) | draft (static) | specs/ambient-occlusion.md | Names of the levels; no picture compared. |
 | Water surfaces | draft (static, one screenshot) | specs/water.md | Which look each `DetailWater` value gives; fog. |
 | Rain on the windows, wipers | reviewed (static) | specs/windscreen-rain.md | No capture. |
 | Animation, nodes & cab display | draft | specs/animation.md | — |

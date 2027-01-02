@@ -70,6 +70,21 @@ struct Lamp {
 
 // Set for surfaces that are added to the picture.
 override FOG_TO_BLACK: bool = false;
+// Set for solid surfaces if ambient occlusion is on: their alpha is then `ambient_share`.
+override SHARE: bool = false;
+
+// What of the surface's colour is ambient light, and the whole of it, as far as it is worked out yet.
+var<private> ambient_part: vec3f = vec3f(0.0);
+var<private> whole: vec3f = vec3f(0.0);
+
+fn brightness_of(colour: vec3f) -> f32 {
+    return dot(min(colour, vec3f(1.0)), vec3f(0.299, 0.587, 0.114));
+}
+
+// How much of the colour that `fogged` gave is ambient light: what `occlusion.wgsl` may take away.
+fn ambient_share() -> f32 {
+    return saturate(brightness_of(ambient_part) / max(brightness_of(whole), 1e-3));
+}
 
 fn sunlight(normal: vec3f) -> f32 {
     return saturate(dot(normal, frame.sun_direction));
@@ -199,7 +214,9 @@ fn shaded(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f, glass: bool
         let set_in = saturate(depth * steepness.xyz * (1.0 - 0.5 * outwards));
         let smooth_in = set_in * (2.0 - set_in);
         let dark = frame.shades[number].colour;
-        colour = mix(colour, albedo * dark.rgb, dark.a * smooth_in.x * smooth_in.y * smooth_in.z);
+        let replaced = dark.a * smooth_in.x * smooth_in.y * smooth_in.z;
+        colour = mix(colour, albedo * dark.rgb, replaced);
+        ambient_part *= 1.0 - replaced;
     }
     return colour;
 }
@@ -207,6 +224,7 @@ fn shaded(lit: vec3f, albedo: vec3f, normal: vec3f, position: vec3f, glass: bool
 // `openness` is how much of the ambient light gets there. `position` is relative to the camera.
 fn daylight(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f) -> vec3f {
     let sun = sunlight(normal) * sun_left(position) * frame.sun_colour;
+    ambient_part = albedo * openness * frame.ambient;
     return albedo * (openness * frame.ambient + sun);
 }
 
@@ -219,5 +237,7 @@ fn diffuse(albedo: vec3f, normal: vec3f, openness: f32, position: vec3f, reachin
 // `position` is relative to the camera.
 fn fogged(colour: vec3f, position: vec3f) -> vec3f {
     let fog = 1.0 - exp(-frame.fog_density * length(position));
-    return mix(colour, select(frame.fog_colour, vec3f(0.0), FOG_TO_BLACK), fog);
+    ambient_part *= 1.0 - fog;
+    whole = mix(colour, select(frame.fog_colour, vec3f(0.0), FOG_TO_BLACK), fog);
+    return whole;
 }

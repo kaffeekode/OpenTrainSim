@@ -7,7 +7,7 @@ use crate::args::Args;
 use crate::loader::{Content, Result};
 use crate::screenshot::{self, Opened};
 
-/// Pixels of the picture that is drawn and thrown away.
+/// Pixels of the picture that is drawn and thrown away, without `--size`.
 const SIZE: (u32, u32) = (1920, 1080);
 const FRAME: f64 = 1.0 / 30.0;
 /// Frames between two reports.
@@ -37,7 +37,8 @@ pub fn run(args: &Args, seconds: f64) -> Result<()> {
         mut rig,
         ..
     } = screenshot::open(args)?;
-    let target = screenshot::target(&device, screenshot::FORMAT, SIZE);
+    let size = if args.size_given { args.size } else { SIZE };
+    let target = screenshot::target(&device, screenshot::FORMAT, size);
     let view = target.create_view(&Default::default());
     let frames = (seconds / FRAME).ceil() as usize;
     let mut spent = [Spent::default(); PARTS.len()];
@@ -58,7 +59,7 @@ pub fn run(args: &Args, seconds: f64) -> Result<()> {
         // Everything is there at the start, and then comes as it would in the window.
         content.update(&mut renderer, &camera, frame == 0);
         marks.push(Instant::now());
-        content.draw(&mut renderer, &view, SIZE, &camera, frame as f64 * FRAME);
+        content.draw(&mut renderer, &view, size, &camera, frame as f64 * FRAME);
         marks.push(Instant::now());
         device.poll(wgpu::PollType::wait_indefinitely())?;
         marks.push(Instant::now());
@@ -74,7 +75,7 @@ pub fn run(args: &Args, seconds: f64) -> Result<()> {
             for (part, spent) in PARTS.iter().zip(&spent) {
                 let each = spent.total / f64::from(since);
                 println!(
-                    "  {part}: {each:.1} ms a frame, {:.1} at worst",
+                    "  {part}: {each:.2} ms a frame, {:.1} at worst",
                     spent.worst
                 );
             }

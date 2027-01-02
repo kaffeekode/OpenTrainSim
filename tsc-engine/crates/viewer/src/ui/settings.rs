@@ -4,7 +4,7 @@
 use particles::Quality;
 use std::path::{Path, PathBuf};
 
-use render::Antialiasing;
+use render::{AmbientOcclusion, Antialiasing};
 
 use crate::hud::Mode;
 use crate::route::PassengerOptions;
@@ -28,6 +28,8 @@ pub struct Settings {
     pub fov: Option<f32>,
     /// Which of [`Antialiasing::LEVELS`].
     pub antialiasing: usize,
+    /// Which of [`AmbientOcclusion::LEVELS`].
+    pub ambient_occlusion: usize,
     /// Which of [`TEXTURES`].
     pub textures: usize,
     pub vsync: bool,
@@ -71,6 +73,7 @@ impl Default for Settings {
             distance: 4,
             fov: None,
             antialiasing: Antialiasing::DEFAULT_LEVEL,
+            ambient_occlusion: 0,
             textures: 0,
             vsync: true,
             fullscreen: false,
@@ -149,6 +152,11 @@ impl Settings {
                         settings.antialiasing = level;
                     }
                 }
+                "ambient_occlusion" => {
+                    let known = |&level: &usize| level < AmbientOcclusion::LEVELS.len();
+                    let level = value.parse().ok().filter(known);
+                    settings.ambient_occlusion = level.unwrap_or(settings.ambient_occlusion);
+                }
                 "textures" => {
                     let known = value.parse().ok().filter(|&level| level < TEXTURES.len());
                     settings.textures = known.unwrap_or(settings.textures);
@@ -195,11 +203,12 @@ impl Settings {
             .fov
             .map_or("default".to_owned(), |degrees| degrees.to_string());
         format!(
-            "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
+            "hud={hud}\nclassic_hud={}\ndistance={}\nfov={fov}\nantialiasing={}\nambient_occlusion={}\ntextures={}\nvsync={}\nfullscreen={}\nshow_fps={}\n\
              exit_on_spad={}\ncouple_on_contact={}\ncouple_any_type={}\npassengers={}\nsmoke={}\nvolume={}\nambient_volume={}\nsound_effects={}\nbrightness={}\ncontrast={}\ngame={}\nroute={}\ntrain={}\nscenario={}\nspawn={}\n",
             self.classic_hud,
             self.distance,
             self.antialiasing,
+            self.ambient_occlusion,
             self.textures,
             self.vsync,
             self.fullscreen,
@@ -280,6 +289,7 @@ mod tests {
             distance: 7,
             fov: Some(62.5),
             antialiasing: 6,
+            ambient_occlusion: 2,
             textures: 2,
             vsync: false,
             fullscreen: true,
@@ -328,7 +338,7 @@ mod tests {
     #[test]
     fn keeps_defaults_for_nonsense() {
         let settings = Settings::parse(
-            "distance=far\nfov=200\nantialiasing=12\ntextures=4\npassengers=4\nsmoke=3\nwhat\nhud=loud\n",
+            "distance=far\nfov=200\nantialiasing=12\nambient_occlusion=4\ntextures=4\npassengers=4\nsmoke=3\nwhat\nhud=loud\n",
         );
         assert_eq!(settings, Settings::default());
     }

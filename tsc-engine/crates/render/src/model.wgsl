@@ -210,7 +210,11 @@ fn part_shown(alpha: f32) -> f32 {
     return saturate(over / max(fwidth(alpha), 1e-3) + 0.5);
 }
 
+// To be called after `fogged`.
 fn alpha_out(in: VertexOut, alpha: f32) -> f32 {
+    if SHARE {
+        return ambient_share();
+    }
     if FADE != 0u {
         let opacity = 1.0 - f32((in.lamplit >> 8u) & 0xffu) / 255.0;
         return select(alpha * opacity, opacity, FADE == 1u);
@@ -314,6 +318,8 @@ fn fragment_tunnel(in: VertexOut) -> @location(0) vec4f {
     let texel = diffuse_texel(in);
     let normal = normalize(in.normal);
     let day = (daylight(texel.rgb, normal, 1.0, in.position) + texel.rgb * fill_light(normal)) * in.colour.r;
+    // As the original, which takes the sunlight away in tunnels too.
+    ambient_part = day;
     let colour = day + texel.rgb * lamplight(in.position, normal, own_lamps(in));
     return vec4f(fogged(colour, in.position), alpha_out(in, texel.a));
 }
@@ -544,9 +550,11 @@ fn stage_operation(code: u32, inputs: StageInputs) -> vec4f {
 fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     // The vertex colour, lit by the fixed-function lights if the shader has them.
     var vertex_colour = in.colour;
+    var share = 0.0;
     if material.stage_lit != 0u {
         let lit = lit_model(in.colour.rgb, normalize(in.normal), 1.0, in.position, own_lamps(in));
         vertex_colour = vec4f(saturate(lit), in.colour.a);
+        share = saturate(brightness_of(ambient_part) / max(brightness_of(lit), 1e-3));
     }
     var current = vertex_colour;
     for (var at = 0u; at < material.stage_count; at++) {
@@ -571,5 +579,6 @@ fn fragment_stages(in: VertexOut) -> @location(0) vec4f {
     if CUT_OUT && current.a <= material.alpha_test {
         discard;
     }
+    ambient_part = current.rgb * share;
     return vec4f(fogged(current.rgb, in.position), alpha_out(in, current.a));
 }

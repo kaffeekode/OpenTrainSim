@@ -187,7 +187,8 @@ fn ground_colour(in: GroundOut) -> vec4f {
         lamps = lamps_near(in.position);
     }
     let lit = diffuse(colour, normalize(in.normal), 1.0, in.position, lamps);
-    return vec4f(fogged(lit, in.position), 1.0);
+    let colour_seen = fogged(lit, in.position);
+    return vec4f(colour_seen, select(1.0, ambient_share(), SHARE));
 }
 
 @fragment

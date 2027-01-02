@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use assets::Library;
 use particles::Quality;
-use render::{Antialiasing, Overlay, Renderer};
+use render::{AmbientOcclusion, Antialiasing, Overlay, Renderer};
 use winit::keyboard::KeyCode;
 
 use catalog::Catalog;
@@ -392,6 +392,11 @@ impl Ui {
                 let quality = Quality::of_level(level.rem_euclid(levels) as usize);
                 settings.smoke = quality.unwrap_or_default();
             }
+            19 => {
+                let levels = AmbientOcclusion::LEVELS.len() as i32;
+                let level = settings.ambient_occlusion as i32 + step;
+                settings.ambient_occlusion = level.rem_euclid(levels) as usize;
+            }
             _ => {
                 let volume = if row == 12 {
                     &mut settings.volume
@@ -510,7 +515,7 @@ impl Ui {
 
 /// Rows of the settings page; the last is the game's folder.
 const ROWS: usize = FOLDER_ROW + 1;
-const FOLDER_ROW: usize = 19;
+const FOLDER_ROW: usize = 20;
 
 /// A page's card in the middle of the window, with its title and a Done button. Returns the
 /// left, top and width of the room inside.
@@ -590,6 +595,12 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
             "Smoke and steam",
             Quality::LEVELS[settings.smoke.level()].to_owned(),
         ),
+        (
+            "Ambient occlusion",
+            AmbientOcclusion::LEVELS[settings.ambient_occlusion]
+                .0
+                .to_owned(),
+        ),
     ];
     for (index, (label, value)) in rows.into_iter().enumerate() {
         if index == cursor {
@@ -614,7 +625,7 @@ fn settings_page(canvas: &mut Canvas, settings: &Settings, cursor: usize, size: 
             Hit::Change(index, -1),
             Hit::Change(index, 1),
         );
-        top += canvas.s(34.0);
+        top += canvas.s(32.0);
     }
     if cursor == FOLDER_ROW {
         let mark = [

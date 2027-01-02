@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use render::{Antialiasing, Camera, Renderer, most_samples};
+use render::{AmbientOcclusion, Antialiasing, Camera, Renderer, most_samples};
 use winit::keyboard::KeyCode;
 
 use crate::args::Args;
@@ -35,6 +35,9 @@ pub fn open(args: &Args) -> Result<Opened> {
     crate::route::load_named_shaders(&mut renderer, &world::install_dir());
     if let Some(level) = args.antialiasing {
         renderer.set_antialiasing(Antialiasing::of_level(level));
+    }
+    if let Some(level) = args.ambient_occlusion {
+        renderer.set_ambient_occlusion(AmbientOcclusion::of_level(level));
     }
     if let Some(pixels) = args.textures {
         renderer.uploader().set_largest_texture(pixels);

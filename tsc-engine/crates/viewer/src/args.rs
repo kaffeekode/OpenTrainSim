@@ -4,7 +4,7 @@ use particles::Quality;
 use std::path::PathBuf;
 
 use glam::DVec3;
-use render::{Antialiasing, Camera};
+use render::{AmbientOcclusion, Antialiasing, Camera};
 
 use crate::camera::{BASE_FOV, View};
 use crate::hud::Mode;
@@ -24,6 +24,8 @@ usage: viewer [options]                    choose a route and train in the windo
                              settings page, or by default 75 across on every screen
   --antialiasing LEVEL       the game's levels: 0 off, 1 FXAA, 2 and 3 with 4 or 8 x MSAA, 4 to 11 with SSAA
                              1x2, 2x1, 2x2, 2x3, 3x2, 3x3, 2x4, 4x2. Without it, the one on the settings page (2)
+  --ambient-occlusion LEVEL  how surfaces keep ambient light off each other: 0 off, 1 low, 2 medium, 3 high.
+                             Without it, the one on the settings page (0)
   --forward-lighting         light as the game does without its Deferred Mode: the sun or moon, a back
                              fill and a light from below, and no lamps (routes only)
   --hide NODE[,NODE...]      leave out these nodes of a model and everything attached to them
@@ -62,7 +64,8 @@ usage: viewer [options]                    choose a route and train in the windo
   --panel PORT               serve the browser control panel on this port (8787), 0 for none
   --hud full|minimal|off     which HUD a driven train starts with (full)
   --screenshot FILE.png      save one picture instead of opening a window
-  --size WIDTHxHEIGHT        with --screenshot: how large, in pixels (1280x720)
+  --size WIDTHxHEIGHT        how large a picture is, in pixels: with --screenshot (1280x720) and with
+                             --measure (1920x1080)
   --gpu-memory MB            draw less when more than this much GPU memory is used; without it, when
                              the GPU is nearly full
   --textures PIXELS          the most pixels along a side of a texture. Without it, in the window, as on the
@@ -107,6 +110,8 @@ pub struct Args {
     pub set_fov: Option<f32>,
     /// The antialiasing level, if given.
     pub antialiasing: Option<usize>,
+    /// The ambient occlusion level, if given.
+    pub ambient_occlusion: Option<usize>,
     pub camera: Option<Camera>,
     pub hidden: Vec<String>,
     /// Animation files, each with the second to pose the model at.
@@ -146,6 +151,8 @@ pub struct Args {
     pub screenshot: Option<PathBuf>,
     /// The screenshot's width and height, pixels.
     pub size: (u32, u32),
+    /// Whether that was on the command line.
+    pub size_given: bool,
     /// How much GPU memory to use, bytes.
     pub gpu_memory: Option<u64>,
     /// The people on platforms.
@@ -285,8 +292,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
     let (mut clock, mut ui) = (None, None);
     let mut season = None;
     let mut weather = None;
-    let (mut hud_given, mut distance_given) = (false, false);
-    let (mut set_fov, mut antialiasing) = (None, None);
+    let (mut hud_given, mut distance_given, mut size_given) = (false, false, false);
+    let (mut set_fov, mut antialiasing, mut ambient_occlusion) = (None, None, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -300,6 +307,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                     .filter(|&level| level < Antialiasing::LEVELS.len());
                 antialiasing =
                     Some(level.ok_or_else(|| format!("--antialiasing is 0 to 11, not {text:?}"))?);
+            }
+            "--ambient-occlusion" => {
+                let text = value()?;
+                let known = |level: &usize| *level < AmbientOcclusion::LEVELS.len();
+                let level = text.parse().ok().filter(known);
+                ambient_occlusion = Some(
+                    level.ok_or_else(|| format!("--ambient-occlusion is 0 to 3, not {text:?}"))?,
+                );
             }
             "--hide" => hidden.extend(value()?.split(',').map(str::to_owned)),
             "--set" => {
@@ -415,6 +430,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
                 let text = value()?;
                 let sides = text.split_once('x');
                 let read = |side: &str| side.parse().ok().filter(|side| (16..=8192).contains(side));
+                size_given = true;
                 size = sides
                     .and_then(|(wide, tall)| Some((read(wide)?, read(tall)?)))
                     .ok_or_else(|| format!("--size: {text} is not like 1920x1080"))?;
@@ -449,6 +465,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         distance,
         set_fov,
         antialiasing,
+        ambient_occlusion,
         camera,
         hidden,
         poses,
@@ -471,6 +488,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         weather,
         screenshot,
         size,
+        size_given,
         gpu_memory,
         passengers,
         smoke,
@@ -618,6 +636,15 @@ mod tests {
         assert_eq!(level("a --antialiasing 11"), Ok(Some(11)));
         assert!(level("a --antialiasing 12").is_err());
         assert!(level("a --antialiasing fxaa").is_err());
+    }
+
+    #[test]
+    fn reads_the_ambient_occlusion_level() {
+        let level = |line: &str| parsed(line).map(|args| args.unwrap().ambient_occlusion);
+        assert_eq!(level("a"), Ok(None));
+        assert_eq!(level("a --ambient-occlusion 3"), Ok(Some(3)));
+        assert!(level("a --ambient-occlusion 4").is_err());
+        assert!(level("a --ambient-occlusion on").is_err());
     }
 
     #[test]

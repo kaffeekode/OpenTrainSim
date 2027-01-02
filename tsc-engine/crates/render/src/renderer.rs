@@ -2,6 +2,7 @@
 //!
 //! This file holds the `Renderer` and `render`. The children: `pipelines` builds the render pipelines,
 //! `frame` plans a frame and makes its buffers and bind groups, `post` is the antialiasing,
+//! `occlusion` darkens what is near something else,
 //! `environment` is the light and air, and `uploader` puts things on the GPU.
 
 use std::collections::HashMap;
@@ -35,6 +36,7 @@ mod environment;
 mod flares;
 mod frame;
 mod grove;
+mod occlusion;
 mod passes;
 mod pipelines;
 mod post;
@@ -46,9 +48,11 @@ use flares::Flares;
 pub use frame::emptied;
 use frame::*;
 pub use grove::Grove;
+pub use occlusion::AmbientOcclusion;
+use occlusion::Occlusion;
 use passes::{Next, Part, scene_pass};
 use pipelines::*;
-pub(crate) use pipelines::{layout, multisample_state};
+pub(crate) use pipelines::{Form, layout, multisample_state};
 pub(crate) use post::picture;
 pub use post::{Antialiasing, most_samples};
 use post::{Post, Targets};
@@ -135,8 +139,7 @@ pub(crate) struct Target<'a> {
     pub shader: &'a str,
     pub vertex: &'a str,
     pub fragment: &'a str,
-    /// For each pixel.
-    pub samples: u32,
+    pub form: Form,
     /// For the groups after the frame's.
     pub layouts: &'a [&'a wgpu::BindGroupLayout],
     pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
@@ -262,6 +265,9 @@ pub struct Renderer {
     /// That of the last frame, emptied.
     plan: Plan<'static>,
     antialiasing: Antialiasing,
+    ambient_occlusion: AmbientOcclusion,
+    /// `None` with the setting off.
+    occlusion: Option<Occlusion>,
     detail: Detail,
     /// The most samples for each pixel the GPU can take.
     most_samples: u32,
@@ -345,7 +351,10 @@ impl Renderer {
             pipeline_layouts,
             shader,
             format,
-            antialiasing.samples,
+            Form {
+                samples: antialiasing.samples,
+                occluded: false,
+            },
         );
         let post = Post::new(&device, format);
         let lamp_list = lamp_list_buffer(&device, 4096);
@@ -406,6 +415,8 @@ impl Renderer {
             sampler,
             environment: Environment::default(),
             antialiasing,
+            ambient_occlusion: AmbientOcclusion::default(),
+            occlusion: None,
             detail: Detail::default(),
             most_samples,
             post,
@@ -457,7 +468,8 @@ impl Renderer {
         self.targets = None;
         // Pipelines only fit pictures with the samples they were made for.
         if samples_differ {
-            self.uploader.pipelines.set_samples(antialiasing.samples);
+            self.uploader.pipelines.set_form(self.form());
+            self.make_occlusion();
             self.flares = Flares::new(
                 &self.uploader.device,
                 self.format,
@@ -506,9 +518,35 @@ impl Renderer {
         }
     }
 
+    /// What of the ambient light surfaces keep off each other from now on.
+    pub fn set_ambient_occlusion(&mut self, level: AmbientOcclusion) {
+        if level == self.ambient_occlusion {
+            return;
+        }
+        let before = self.form();
+        self.ambient_occlusion = level;
+        if self.form() != before {
+            self.uploader.pipelines.set_form(self.form());
+        }
+        self.make_occlusion();
+    }
+
+    fn make_occlusion(&mut self) {
+        let (level, samples) = (self.ambient_occlusion, self.samples());
+        self.occlusion = Occlusion::new(self.device(), self.format, level, samples);
+    }
+
     /// How far away models keep their detail from now on.
     pub fn set_detail(&mut self, detail: Detail) {
         self.detail = detail;
+    }
+
+    /// What the pipelines of solid surfaces have to be made for.
+    pub(crate) fn form(&self) -> Form {
+        Form {
+            samples: self.samples(),
+            occluded: self.ambient_occlusion != AmbientOcclusion::Off,
+        }
     }
 
     /// Samples for each pixel of the scene.
@@ -690,7 +728,15 @@ impl Renderer {
             shades,
         };
         let [r, g, b] = surroundings.background.map(f64::from);
-        let background = wgpu::Color { r, g, b, a: 1.0 };
+        // Without deferred mode the game has no ambient occlusion either.
+        let occluded = self.occlusion.is_some() && surroundings.fill.is_none();
+        // The sky takes none of it: the alpha is how much a pixel can lose.
+        let a = if occluded { 0.0 } else { 1.0 };
+        let background = wgpu::Color { r, g, b, a };
+        let [ambient, direct] = [surroundings.ambient, surroundings.light.colour]
+            .map(|colour| colour.iter().sum::<f32>());
+        // On average a surface gets half of the sunlight.
+        let mean_share = ambient / (ambient + direct / 2.0).max(1e-3);
         self.queue()
             .write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&uniform));
 
@@ -762,6 +808,9 @@ impl Renderer {
                 .targets(self.device(), self.format, self.antialiasing, size);
             self.targets = Some(targets);
             self.waters.forget_pictures();
+            if let Some(occlusion) = &mut self.occlusion {
+                occlusion.forget_pictures();
+            }
         }
         let sky = self.environment.sky;
         let in_lens = self.skies.upload(&self.uploader.queue, &seen, sky.as_ref());
@@ -784,6 +833,10 @@ impl Renderer {
             let device = &self.uploader.device;
             self.waters
                 .prepare(device, self.format, &targets.depth_read);
+        }
+        if let Some(occlusion) = self.occlusion.as_mut().filter(|_| occluded) {
+            let Uploader { device, queue, .. } = &self.uploader;
+            occlusion.prepare(device, queue, size, &targets.depth_read, camera.fov);
         }
         let scene_view = targets.scene.as_ref().unwrap_or(view);
         // The ghosts of lens flares and the smoke read the depths afterwards.
@@ -859,8 +912,13 @@ impl Renderer {
         {
             // What is behind wet glass goes into a picture of its own.
             let picture = behind.unwrap_or(scene_view);
-            let next = if water { Next::More } else { unglazed };
+            let after_ground = if water { Next::More } else { unglazed };
+            let next = if occluded { Next::More } else { after_ground };
             let mut pass = begin(&mut encoder, picture, Some(background), false, next);
+            pass.set_blend_constant(wgpu::Color {
+                a: f64::from(mean_share),
+                ..wgpu::Color::BLACK
+            });
             // The ground costs the most for each pixel, so what hides it comes first. Decals lie
             // on it and come after.
             self.draw_calls(&mut pass, &calls[..solid], time);
@@ -872,6 +930,14 @@ impl Renderer {
                 self.skies.draw(&mut pass, sky_behind);
             }
             self.draw_calls(&mut pass, &calls[solid..over_ground], time);
+            if let Some(occlusion) = self.occlusion.as_ref().filter(|_| occluded) {
+                drop(pass);
+                occlusion.work_out(&mut encoder);
+                let mut on_scene = begin(&mut encoder, picture, None, true, Next::More);
+                occlusion.draw(&mut on_scene);
+                drop(on_scene);
+                pass = begin(&mut encoder, picture, None, false, after_ground);
+            }
             if water {
                 drop(pass);
                 let mut on_water = begin(&mut encoder, picture, None, true, Next::More);
@@ -956,7 +1022,7 @@ impl Renderer {
             let same = pipeline_set.filter(|(set, _)| set == key);
             let pipeline = same
                 .map(|(_, pipeline)| pipeline)
-                .or_else(|| pipelines.get(&(self.samples(), *key)));
+                .or_else(|| pipelines.get(&(self.form(), *key)));
             let (Some(pipeline), Some(material)) = (pipeline, &model.materials[draw.material])
             else {
                 continue;

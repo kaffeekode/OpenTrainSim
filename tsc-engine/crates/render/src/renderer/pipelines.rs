@@ -42,15 +42,22 @@ impl Renderer {
                     depth_compare: Some(wgpu::CompareFunction::Greater),
                     ..depth_state(true, Mark::SetLit)
                 }),
-                multisample: multisample_state(target.samples),
+                multisample: multisample_state(target.form.samples),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(target.fragment),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("SHARE", f64::from(u8::from(target.form.occluded)))],
+                        ..Default::default()
+                    },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
                         blend: None,
-                        write_mask: wgpu::ColorWrites::COLOR,
+                        write_mask: if target.form.occluded {
+                            wgpu::ColorWrites::ALL
+                        } else {
+                            wgpu::ColorWrites::COLOR
+                        },
                     })],
                 }),
                 multiview_mask: None,
@@ -59,7 +66,25 @@ impl Renderer {
     }
 }
 
-/// The pipelines of models by their samples for each pixel and keys. What loads a model makes
+/// What all pipelines of the scene's solid surfaces are made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Form {
+    /// For each pixel.
+    pub samples: u32,
+    /// Whether they leave in the alpha what of their colour is ambient light: see `occlusion.rs`.
+    pub occluded: bool,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            samples: 1,
+            occluded: false,
+        }
+    }
+}
+
+/// The pipelines of models by their form and keys. What loads a model makes
 /// those it needs, on its own thread: the driver may take many frames over one.
 pub(crate) struct ModelPipelines {
     device: wgpu::Device,
@@ -68,13 +93,13 @@ pub(crate) struct ModelPipelines {
     glass_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     format: wgpu::TextureFormat,
-    samples: AtomicU32,
+    form: RwLock<Form>,
     /// Goes up whenever all are made anew.
     generation: AtomicU32,
     made: RwLock<Made>,
 }
 
-type Made = HashMap<(u32, PipelineKey), wgpu::RenderPipeline>;
+type Made = HashMap<(Form, PipelineKey), wgpu::RenderPipeline>;
 
 impl ModelPipelines {
     pub fn new(
@@ -82,7 +107,7 @@ impl ModelPipelines {
         [layout, glass_layout]: [wgpu::PipelineLayout; 2],
         shader: wgpu::ShaderModule,
         format: wgpu::TextureFormat,
-        samples: u32,
+        form: Form,
     ) -> Self {
         Self {
             device,
@@ -90,14 +115,18 @@ impl ModelPipelines {
             glass_layout,
             shader,
             format,
-            samples: AtomicU32::new(samples),
+            form: RwLock::new(form),
             // A model that was never prepared has 0.
             generation: AtomicU32::new(1),
             made: RwLock::default(),
         }
     }
 
-    /// Those there are now, by samples and key.
+    fn form(&self) -> Form {
+        *self.form.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Those there are now, by form and key.
     pub fn made(&self) -> RwLockReadGuard<'_, Made> {
         self.made.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -117,7 +146,7 @@ impl ModelPipelines {
 
     /// Makes the pipeline for `key` if there is none yet.
     pub fn prepare(&self, key: PipelineKey) {
-        let samples = self.samples.load(Ordering::Relaxed);
+        let form = self.form();
         if key.look == Look::WetGlass && key.mark == Mark::Ignore && !key.faded {
             let turns = [true, false].map(|wet| key.of_panes(wet));
             turns
@@ -125,18 +154,18 @@ impl ModelPipelines {
                 .iter()
                 .for_each(|&key| self.prepare(key));
         }
-        if self.made().contains_key(&(samples, key)) {
+        if self.made().contains_key(&(form, key)) {
             return;
         }
         // Not locked meanwhile, so that drawing goes on.
-        let pipeline = self.create(key, samples);
+        let pipeline = self.create(key, form);
         let mut made = self.made.write().unwrap_or_else(PoisonError::into_inner);
-        made.entry((samples, key)).or_insert(pipeline);
+        made.entry((form, key)).or_insert(pipeline);
     }
 
-    /// Makes all of them anew for pictures with this many samples for each pixel.
-    pub fn set_samples(&self, samples: u32) {
-        self.samples.store(samples, Ordering::Relaxed);
+    /// Makes all of them anew for this form.
+    pub fn set_form(&self, form: Form) {
+        *self.form.write().unwrap_or_else(PoisonError::into_inner) = form;
         let old = std::mem::take(&mut *self.made.write().unwrap_or_else(PoisonError::into_inner));
         for (_, key) in old.into_keys() {
             self.prepare(key);
@@ -144,7 +173,8 @@ impl ModelPipelines {
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn create(&self, key: PipelineKey, samples: u32) -> wgpu::RenderPipeline {
+    fn create(&self, key: PipelineKey, form: Form) -> wgpu::RenderPipeline {
+        let samples = form.samples;
         let added = matches!(key.blend, AlphaBlend::Add | AlphaBlend::Subtract);
         // Which samples of a pixel a cut-out surface fills goes by its alpha.
         let solid = key.blend == AlphaBlend::None;
@@ -154,6 +184,26 @@ impl ModelPipelines {
             (true, true) => (1, AlphaBlend::Blend),
             (true, false) => (2, key.blend),
         };
+        // What solid surfaces leave in the alpha. Nothing if they stand for more than they are, like
+        // plants, are unlit, or are drawn after the original's lighting. Soft edges need the alpha
+        // themselves, so those leave the blend constant, a mean.
+        let glass = matches!(key.look, Look::Glass | Look::WetGlass | Look::DryGlass);
+        let shares = form.occluded && solid && !key.faded && !glass;
+        let unlit = matches!(key.look, Look::Unlit | Look::UnlitDecal);
+        let turned = !matches!(key.shape, Shape::Mesh | Shape::Skinned);
+        let occludable = !(unlit || turned || key.forward);
+        let share_blend = (shares && (soft || !occludable)).then_some(wgpu::BlendState {
+            color: wgpu::BlendComponent::REPLACE,
+            alpha: wgpu::BlendComponent {
+                src_factor: if occludable {
+                    wgpu::BlendFactor::Constant
+                } else {
+                    wgpu::BlendFactor::Zero
+                },
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
+        });
         let instance_attributes = wgpu::vertex_attr_array![
             6 => Float32x3, 7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 10 => Uint32,
             15 => Uint32
@@ -228,14 +278,19 @@ impl ModelPipelines {
                             ("PASS", f64::from(key.pass)),
                             ("FADE", f64::from(fade)),
                             ("FORWARD", f64::from(u8::from(key.forward))),
+                            (
+                                "SHARE",
+                                f64::from(u8::from(shares && share_blend.is_none())),
+                            ),
                         ],
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
-                        blend: blend_state(blend),
+                        blend: share_blend.or(blend_state(blend)),
                         write_mask: match key.mark {
                             Mark::CountPanes => wgpu::ColorWrites::empty(),
+                            _ if shares => wgpu::ColorWrites::ALL,
                             _ => wgpu::ColorWrites::COLOR,
                         },
                     })],
